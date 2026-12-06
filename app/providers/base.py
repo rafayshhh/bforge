@@ -15,7 +15,9 @@ class AIProvider(ABC):
         prompt: str,
         system_instructions: Optional[str] = None,
         model: Optional[str] = None,
-        temperature: Optional[float] = None
+        temperature: Optional[float] = None,
+        thinking_level: Optional[str] = None,
+        images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> ProviderResponse:
         """Generates raw text response for the given prompt."""
         pass
@@ -27,7 +29,8 @@ class AIProvider(ABC):
         response_model: Type[BaseModel],
         system_instructions: Optional[str] = None,
         model: Optional[str] = None,
-        temperature: Optional[float] = None
+        temperature: Optional[float] = None,
+        thinking_level: Optional[str] = None,
     ) -> Any:
         """Generates a structured response validated against a Pydantic model."""
         pass

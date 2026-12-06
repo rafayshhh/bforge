@@ -1,9 +1,17 @@
-"""Source normalization, verification, credibility classification, and evidence grounding."""
+﻿"""Source normalization, verification, credibility classification, and evidence grounding."""
 
+from concurrent.futures import ThreadPoolExecutor
 import re
+import threading
+import time
 import urllib.parse
 from typing import List, Tuple, Dict
+import requests
 from app.research.models import SearchLandscape, VerifiedSource, ClaimGrounding
+
+_URL_CHECK_LOCK = threading.Lock()
+_URL_CHECK_CACHE: Dict[str, Tuple[float, bool, int]] = {}
+_URL_CHECK_TTL = 300.0
 
 TRACKING_PARAMS = {
     "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
@@ -12,7 +20,10 @@ TRACKING_PARAMS = {
 
 PRIMARY_DOMAINS = {
     "ietf.org", "rfc-editor.org", "w3.org", "arxiv.org", "doi.org", "nih.gov",
-    "nist.gov", "iso.org", "acm.org", "ieee.org"
+    "nist.gov", "iso.org", "acm.org", "ieee.org", "scholar.google.com",
+    "pubmed.ncbi.nlm.nih.gov", "ncbi.nlm.nih.gov", "jstor.org", "springer.com",
+    "nature.com", "science.org", "sciencedirect.com", "ssrn.com", "pnas.org",
+    "plos.org", "eric.ed.gov", "zenodo.org", "oxfordjournals.org", "cambridge.org",
 }
 
 INSTITUTIONAL_DOMAINS = {
@@ -62,7 +73,15 @@ def classify_credibility(domain: str, url: str) -> str:
     if "/releases" in u or "/rfc" in u or "docs." in d or "spec." in d:
         return "Primary"
 
-    if any(inst in d for inst in INSTITUTIONAL_DOMAINS) or "engineering." in d or "developer." in d:
+    if "archive.org" in d or "web.archive.org" in d:
+        return "Archive"
+
+    if (
+        "wikipedia.org" in d
+        or any(inst in d for inst in INSTITUTIONAL_DOMAINS)
+        or "engineering." in d
+        or "developer." in d
+    ):
         return "Institutional"
 
     if any(ind in d for ind in ["techcrunch.com", "wired.com", "theverge.com", "infoworld.com", "zdnet.com"]):
@@ -107,9 +126,10 @@ def extract_claims_from_snippet(snippet: str) -> List[str]:
 
 def deduplicate_and_verify_sources(
     landscapes: List[SearchLandscape],
-    topic: str
+    topic: str,
+    verify_links: bool = True,
 ) -> Tuple[List[VerifiedSource], List[ClaimGrounding]]:
-    """Deduplicates results across search queries, canonicalizes URLs, and extracts grounded claims."""
+    """Deduplicates results, verifies live URL reachability, and extracts grounded claims."""
     seen_canonical: Dict[str, VerifiedSource] = {}
     verified: List[VerifiedSource] = []
     grounded_claims: List[ClaimGrounding] = []
@@ -121,7 +141,6 @@ def deduplicate_and_verify_sources(
                 continue
 
             if can_url in seen_canonical:
-                # Merge snippet if longer
                 existing: VerifiedSource = seen_canonical[can_url]
                 if len(res.snippet) > len(existing.snippet):
                     existing.snippet = res.snippet
@@ -156,10 +175,51 @@ def deduplicate_and_verify_sources(
                     confidence=relevance
                 ))
 
-    # Sort sources: Primary first, then by relevance descending
-    tier_order = {"Primary": 0, "Institutional": 1, "Industry": 2, "Secondary": 3}
-    verified.sort(key=lambda s: (tier_order.get(s.credibility, 4), -s.relevance_score))
+    if verify_links and verified:
+        urls_to_check = [s.canonical_url for s in verified[:18]]
+        with ThreadPoolExecutor(max_workers=min(len(urls_to_check), 8)) as executor:
+            statuses = list(executor.map(verify_url_reachable, urls_to_check))
+        for src, (ok, code) in zip(verified[:18], statuses):
+            src.is_accessible = ok
+            src.http_status = code
+
+        live_only = [s for s in verified if s.http_status not in (404, 410)]
+        if live_only:
+            verified = live_only
+
+    # Sort sources: accessible first, then Primary/Institutional/Archive, then relevance
+    tier_order = {"Primary": 0, "Institutional": 1, "Archive": 2, "Industry": 3, "Secondary": 4}
+    verified.sort(key=lambda s: (0 if s.is_accessible else 1, tier_order.get(s.credibility, 5), -s.relevance_score))
     return verified, grounded_claims
+
+
+def verify_url_reachable(url: str, timeout: float = 2.5) -> Tuple[bool, int]:
+    """Performs a cached lightweight HTTP HEAD/GET check to verify a source URL is reachable."""
+    if not url or not url.startswith(("http://", "https://")):
+        return (False, 0)
+    now = time.monotonic()
+    with _URL_CHECK_LOCK:
+        cached = _URL_CHECK_CACHE.get(url)
+        if cached and (now - cached[0]) < _URL_CHECK_TTL:
+            return (cached[1], cached[2])
+
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; BForge-Research/1.0)"}
+    ok, code = False, 0
+    try:
+        resp = requests.head(url, headers=headers, timeout=timeout, allow_redirects=True)
+        code = resp.status_code
+        if code in (403, 405, 429):
+            resp = requests.get(url, headers=headers, timeout=timeout, stream=True, allow_redirects=True)
+            code = resp.status_code
+        ok = (200 <= code < 400) or (code in (403, 429))
+    except Exception:
+        ok, code = False, 0
+
+    with _URL_CHECK_LOCK:
+        if len(_URL_CHECK_CACHE) > 256:
+            _URL_CHECK_CACHE.clear()
+        _URL_CHECK_CACHE[url] = (time.monotonic(), ok, code)
+    return (ok, code)
 
 
 def format_reference_list(sources: List[VerifiedSource]) -> str:

@@ -1,4 +1,4 @@
-# BlogForge Runtime Dependencies
+﻿# BForge Runtime Dependencies
 # Python >= 3.11
 
 PySide6>=6.8.0,<7.0.0
@@ -8,3 +8,4 @@ python-dotenv>=1.0.0,<2.0.0
 requests>=2.32.0,<3.0.0
 pygments>=2.19.0,<3.0.0
 tenacity>=9.0.0,<10.0.0
+pypdf>=5.0.0,<6.0.0

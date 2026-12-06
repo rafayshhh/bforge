@@ -1,64 +1,157 @@
-"""Desktop theme styling and UI design system for BlogForge.
+"""Desktop theme styling and UI design system for BForge.
 
-Provides a sophisticated, light-first Editorial Paper design system inspired by
-mature desktop productivity software (Notion, Ulysses, Obsidian, Bear, iA Writer).
-Features warm alabaster and paper surfaces, rich charcoal ink typography,
-quiet hairline dividers, and an understated terracotta editorial accent.
+Derived exclusively from the BForge logo color palette: deep obsidian-violet
+surfaces, electric violet primary accents, and crisp lavender-white ink.
 """
 
+import os
 import platform
+from typing import Dict, Optional
 from PySide6.QtGui import QFont
 
-# --- Design Tokens: Editorial Paper Palette ---
-BG_APP = "#F9F8F6"           # Warm alabaster desk surface
-BG_SURFACE = "#FFFFFF"       # Crisp paper canvas for writing and elevated panels
-BG_PANEL = "#F4F1EA"         # Warm stone/ivory panels and subtle sidebars
-BG_HEADER = "#FFFFFF"        # Top application bar
-BG_HOVER = "#EFECE4"         # Soft warm hover on buttons and list items
-BG_ACTIVE = "#E5E1D5"        # Pressed/selected states
-BG_INPUT = "#FFFFFF"         # Crisp white form fields
-BG_INPUT_HOVER = "#FAF9F7"   # Input hover tint
-BG_ELEVATED = "#FFFFFF"      # Menus, popovers, and dialogs
+from app.core.config import get_theme_mode
 
-# Primary Accent: Warm Terracotta / Burnt Sienna (literary, craft, editorial)
-ACCENT = "#9A3412"
-ACCENT_HOVER = "#B45309"
-ACCENT_PRESSED = "#7C2D12"
-ACCENT_LIGHT = "#FDF2E9"
-ACCENT_BORDER = "#FDBA74"
+# --- Design Tokens: BForge Obsidian & Electric Violet Palette (from logo) ---
+DARK_PALETTE: Dict[str, str] = {
+    "BG_APP": "#080010",           # Deep obsidian-violet canvas (logo background)
+    "BG_SURFACE": "#130826",       # Elevated dark violet surface for cards & editors
+    "BG_PANEL": "#0E041C",         # Deep violet-black panels, sidebars & status bar
+    "BG_HEADER": "#080018",        # Top application chrome
+    "BG_HOVER": "#211240",         # Soft violet hover on buttons and list items
+    "BG_ACTIVE": "#2C1854",        # Pressed/selected states
+    "BG_INPUT": "#0A0216",         # Deep obsidian form fields
+    "BG_INPUT_HOVER": "#160A2B",   # Input hover tint
+    "BG_ELEVATED": "#1A0D32",      # Menus, popovers, and dialogs
+    "ACCENT": "#6828F8",           # Electric Violet (logo corner, pen ring & stroke)
+    "ACCENT_HOVER": "#7830F8",
+    "ACCENT_PRESSED": "#581ED8",
+    "ACCENT_LIGHT": "#201046",
+    "ACCENT_BORDER": "#8038F8",
+    "NAVY_INK": "#A088F0",         # Soft periwinkle-violet
+    "FOREST_INK": "#B0A0F8",       # Bright lavender accent
+    "SUCCESS": "#4ADE80",
+    "SUCCESS_BG": "#0B291A",
+    "SUCCESS_BORDER": "#166534",
+    "WARNING": "#FBBF24",
+    "WARNING_BG": "#2A1F0A",
+    "WARNING_BORDER": "#92400E",
+    "ERROR": "#F87171",
+    "ERROR_BG": "#2C0E14",
+    "ERROR_BORDER": "#991B1B",
+    "INFO": "#C8B8F8",
+    "INFO_BG": "#1B1038",
+    "INFO_BORDER": "#6048A0",
+    "TEXT_PRIMARY": "#F0E8F8",     # Soft lavender-white (logo document face)
+    "TEXT_SECONDARY": "#C8B8F8",   # Light periwinkle
+    "TEXT_MUTED": "#7868B0",       # Muted slate-violet
+    "TEXT_INVERTED": "#F8F0F8",    # Crisp lavender-white for accented buttons
+    "BORDER_SUBTLE": "#1E1236",
+    "BORDER_DEFAULT": "#2E1E4E",
+    "BORDER_HOVER": "#6048A0",
+    "BORDER_FOCUS": "#6828F8",
+}
 
-# Secondary Inks
-NAVY_INK = "#1E3A5F"         # Archive navy for publishing and metadata
-FOREST_INK = "#15803D"       # Editorial forest for success and validation
+# --- Light Mode: Lavender Paper & Electric Violet Palette (from logo) ---
+LIGHT_PALETTE: Dict[str, str] = {
+    "BG_APP": "#F6F2FF",           # Soft lavender-paper canvas
+    "BG_SURFACE": "#FFFFFF",       # Crisp white document surface
+    "BG_PANEL": "#EDE6FC",         # Subtle lavender sidebar & status bar
+    "BG_HEADER": "#E9E0FB",        # Top application chrome
+    "BG_HOVER": "#E2D6FA",         # Soft violet hover
+    "BG_ACTIVE": "#D4C2F8",        # Selected state
+    "BG_INPUT": "#FFFFFF",         # Clean white input fields
+    "BG_INPUT_HOVER": "#FAF7FF",
+    "BG_ELEVATED": "#FFFFFF",
+    "ACCENT": "#6828F8",           # Electric Violet (shared logo signature)
+    "ACCENT_HOVER": "#581ED8",
+    "ACCENT_PRESSED": "#4A14C0",
+    "ACCENT_LIGHT": "#EDE6FF",
+    "ACCENT_BORDER": "#7830F8",
+    "NAVY_INK": "#4E3496",
+    "FOREST_INK": "#5B3CB8",
+    "SUCCESS": "#15803D",
+    "SUCCESS_BG": "#DCFCE7",
+    "SUCCESS_BORDER": "#86EFAC",
+    "WARNING": "#B45309",
+    "WARNING_BG": "#FEF3C7",
+    "WARNING_BORDER": "#FCD34D",
+    "ERROR": "#B91C1C",
+    "ERROR_BG": "#FEE2E2",
+    "ERROR_BORDER": "#FCA5A5",
+    "INFO": "#5B3CB8",
+    "INFO_BG": "#EDE6FF",
+    "INFO_BORDER": "#C4B5FD",
+    "TEXT_PRIMARY": "#180A2E",     # Deep obsidian-violet ink
+    "TEXT_SECONDARY": "#4A3575",   # Rich plum-violet
+    "TEXT_MUTED": "#6E5B99",       # Muted slate-violet
+    "TEXT_INVERTED": "#FFFFFF",    # Crisp white on electric violet buttons
+    "BORDER_SUBTLE": "#E5DCF7",
+    "BORDER_DEFAULT": "#D5C8F2",
+    "BORDER_HOVER": "#9E84D8",
+    "BORDER_FOCUS": "#6828F8",
+}
 
-# Semantic Indicators (Calm, legible, non-neon)
-SUCCESS = "#15803D"
-SUCCESS_BG = "#F0FDF4"
-SUCCESS_BORDER = "#BBF7D0"
+_CURRENT_THEME: str = get_theme_mode()
 
-WARNING = "#B45309"
-WARNING_BG = "#FFFBEB"
-WARNING_BORDER = "#FDE68A"
 
-ERROR = "#B91C1C"
-ERROR_BG = "#FEF2F2"
-ERROR_BORDER = "#FECACA"
+def get_current_theme() -> str:
+    """Returns the currently active theme name ('dark' or 'light')."""
+    return _CURRENT_THEME
 
-INFO = "#1E3A5F"
-INFO_BG = "#F0F9FF"
-INFO_BORDER = "#BAE6FD"
 
-# Text & Ink Hierarchy
-TEXT_PRIMARY = "#1C1917"     # Deep carbon ink (warm, rich, optimal contrast)
-TEXT_SECONDARY = "#57534E"   # Warm charcoal for subheadings and field labels
-TEXT_MUTED = "#8C877F"       # Pencil lead for captions, hints, and placeholders
-TEXT_INVERTED = "#FFFFFF"    # Crisp white for accented buttons
+def get_palette(mode: Optional[str] = None) -> Dict[str, str]:
+    """Returns the active color token dictionary for 'dark' or 'light' mode."""
+    chosen = (mode or _CURRENT_THEME or "dark").lower().strip()
+    return dict(LIGHT_PALETTE if chosen == "light" else DARK_PALETTE)
 
-# Borders and Rules
-BORDER_SUBTLE = "#ECEAE3"    # Hairline 1px dividers
-BORDER_DEFAULT = "#E0DDD5"   # Standard component outlines
-BORDER_HOVER = "#C5C0B3"     # Interactive hover outline
-BORDER_FOCUS = "#9A3412"     # Focused outline
+
+def _sync_module_tokens(mode: str) -> None:
+    global _CURRENT_THEME
+    _CURRENT_THEME = "light" if mode == "light" else "dark"
+    palette = get_palette(_CURRENT_THEME)
+    g = globals()
+    for k, v in palette.items():
+        g[k] = v
+
+
+# Initialize module-level color constants from configured theme
+BG_APP = DARK_PALETTE["BG_APP"]
+BG_SURFACE = DARK_PALETTE["BG_SURFACE"]
+BG_PANEL = DARK_PALETTE["BG_PANEL"]
+BG_HEADER = DARK_PALETTE["BG_HEADER"]
+BG_HOVER = DARK_PALETTE["BG_HOVER"]
+BG_ACTIVE = DARK_PALETTE["BG_ACTIVE"]
+BG_INPUT = DARK_PALETTE["BG_INPUT"]
+BG_INPUT_HOVER = DARK_PALETTE["BG_INPUT_HOVER"]
+BG_ELEVATED = DARK_PALETTE["BG_ELEVATED"]
+ACCENT = DARK_PALETTE["ACCENT"]
+ACCENT_HOVER = DARK_PALETTE["ACCENT_HOVER"]
+ACCENT_PRESSED = DARK_PALETTE["ACCENT_PRESSED"]
+ACCENT_LIGHT = DARK_PALETTE["ACCENT_LIGHT"]
+ACCENT_BORDER = DARK_PALETTE["ACCENT_BORDER"]
+NAVY_INK = DARK_PALETTE["NAVY_INK"]
+FOREST_INK = DARK_PALETTE["FOREST_INK"]
+SUCCESS = DARK_PALETTE["SUCCESS"]
+SUCCESS_BG = DARK_PALETTE["SUCCESS_BG"]
+SUCCESS_BORDER = DARK_PALETTE["SUCCESS_BORDER"]
+WARNING = DARK_PALETTE["WARNING"]
+WARNING_BG = DARK_PALETTE["WARNING_BG"]
+WARNING_BORDER = DARK_PALETTE["WARNING_BORDER"]
+ERROR = DARK_PALETTE["ERROR"]
+ERROR_BG = DARK_PALETTE["ERROR_BG"]
+ERROR_BORDER = DARK_PALETTE["ERROR_BORDER"]
+INFO = DARK_PALETTE["INFO"]
+INFO_BG = DARK_PALETTE["INFO_BG"]
+INFO_BORDER = DARK_PALETTE["INFO_BORDER"]
+TEXT_PRIMARY = DARK_PALETTE["TEXT_PRIMARY"]
+TEXT_SECONDARY = DARK_PALETTE["TEXT_SECONDARY"]
+TEXT_MUTED = DARK_PALETTE["TEXT_MUTED"]
+TEXT_INVERTED = DARK_PALETTE["TEXT_INVERTED"]
+BORDER_SUBTLE = DARK_PALETTE["BORDER_SUBTLE"]
+BORDER_DEFAULT = DARK_PALETTE["BORDER_DEFAULT"]
+BORDER_HOVER = DARK_PALETTE["BORDER_HOVER"]
+BORDER_FOCUS = DARK_PALETTE["BORDER_FOCUS"]
+_sync_module_tokens(_CURRENT_THEME)
 
 # Typography Fonts
 FONT_UI = "Segoe UI" if platform.system() == "Windows" else "sans-serif"
@@ -66,16 +159,17 @@ FONT_SERIF = "Georgia" if platform.system() == "Windows" else "Charter, serif"
 FONT_MONO = "Consolas" if platform.system() == "Windows" else "monospace"
 
 
-def get_preview_html_styles() -> str:
+def get_preview_html_styles(font_size: int = 15, mode: Optional[str] = None) -> str:
     """Returns CSS rules for rendering the live publication preview in HTML."""
+    p = get_palette(mode)
     return f"""
     <style>
         body {{
             font-family: {FONT_SERIF};
-            font-size: 15px;
-            line-height: 1.72;
-            color: {TEXT_PRIMARY};
-            background-color: {BG_SURFACE};
+            font-size: {font_size}px;
+            line-height: 1.74;
+            color: {p['TEXT_PRIMARY']};
+            background-color: {p['BG_SURFACE']};
             margin: 0;
             padding: 24px 32px;
             max-width: 760px;
@@ -145,7 +239,7 @@ def get_preview_html_styles() -> str:
             color: {TEXT_PRIMARY};
         }}
         a {{
-            color: {ACCENT};
+            color: {TEXT_SECONDARY};
             text-decoration: underline;
         }}
         ul, ol {{
@@ -165,9 +259,11 @@ def get_preview_html_styles() -> str:
     """
 
 
-def apply_theme(app) -> None:
-    """Applies the light-first Editorial Paper design system to QApplication."""
-    default_font = QFont(FONT_UI, 10)
+def apply_theme(app, mode: Optional[str] = None) -> None:
+    """Applies the BForge Logo Palette (Dark Obsidian or Light Lavender Paper) to QApplication."""
+    target_mode = (mode or os.getenv("APP_THEME") or _CURRENT_THEME or "dark").lower().strip()
+    _sync_module_tokens(target_mode)
+    default_font = QFont(FONT_UI, 11)
     app.setFont(default_font)
 
     stylesheet = f"""
@@ -176,7 +272,7 @@ def apply_theme(app) -> None:
         background-color: {BG_APP};
         color: {TEXT_PRIMARY};
         font-family: "{FONT_UI}";
-        font-size: 13px;
+        font-size: 14px;
         selection-background-color: {ACCENT_LIGHT};
         selection-color: {ACCENT};
     }}
@@ -326,7 +422,7 @@ def apply_theme(app) -> None:
         border-color: {ERROR};
     }}
     QPushButton#dangerBtn:pressed {{
-        background-color: #FEE2E2;
+        background-color: {ERROR_BORDER};
     }}
 
     /* --- Form Controls: Inputs & ComboBoxes --- */
@@ -526,29 +622,75 @@ def apply_theme(app) -> None:
     /* --- Semantic Classes & Custom Labels --- */
     QLabel#h1 {{
         font-family: "{FONT_SERIF}";
-        font-size: 22px;
+        font-size: 24px;
         font-weight: 700;
         color: {TEXT_PRIMARY};
     }}
     QLabel#h2 {{
         font-family: "{FONT_SERIF}";
-        font-size: 17px;
+        font-size: 18px;
         font-weight: 700;
         color: {TEXT_PRIMARY};
     }}
     QLabel#sectionHead {{
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 700;
         color: {TEXT_SECONDARY};
         letter-spacing: 0.6px;
     }}
     QLabel#subtitle {{
-        font-size: 13px;
+        font-size: 14px;
         color: {TEXT_SECONDARY};
     }}
     QLabel#caption {{
-        font-size: 11px;
+        font-size: 12px;
         color: {TEXT_MUTED};
+    }}
+    QPushButton#homeTileBtn {{
+        background-color: {BG_SURFACE};
+        border: 1px solid {BORDER_DEFAULT};
+        border-radius: 14px;
+        color: {TEXT_PRIMARY};
+        font-size: 17px;
+        font-weight: 600;
+        padding: 18px 22px;
+        text-align: center;
+    }}
+    QPushButton#homeTileBtn:hover {{
+        background-color: {BG_HOVER};
+        border: 2px solid {ACCENT};
+        color: {TEXT_PRIMARY};
+    }}
+    QPushButton#homeTileBtn:pressed {{
+        background-color: {BG_ACTIVE};
+    }}
+    QPushButton#voiceMicBtn {{
+        background-color: {BG_SURFACE};
+        border: 1px solid {BORDER_DEFAULT};
+        border-radius: 6px;
+        padding: 0 12px;
+        color: {TEXT_SECONDARY};
+        font-weight: 600;
+    }}
+    QPushButton#voiceMicBtn:hover {{
+        border-color: {ACCENT};
+        background-color: {BG_HOVER};
+        color: {TEXT_PRIMARY};
+    }}
+    QPushButton#voiceMicBtn:checked {{
+        background-color: {ERROR_BG};
+        border-color: {ERROR};
+        color: {ERROR};
+    }}
+    QFrame#settingsCard {{
+        background-color: {BG_SURFACE};
+        border: 1px solid {BORDER_DEFAULT};
+        border-radius: 6px;
+    }}
+    QFrame#settingsCard QLabel {{
+        background-color: transparent;
+        border: none;
+        border-radius: 0px;
     }}
     """
     app.setStyleSheet(stylesheet)

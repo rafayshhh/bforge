@@ -1,17 +1,21 @@
-"""Custom exception classes for BlogForge."""
+"""Custom exception classes for BForge."""
 
 
-class BlogForgeError(Exception):
-    """Base exception for all BlogForge errors."""
+class BForgeError(Exception):
+    """Base exception for all BForge errors."""
     pass
 
 
-class ConfigurationError(BlogForgeError):
+# Backwards-compatible alias
+BlogForgeError = BForgeError
+
+
+class ConfigurationError(BForgeError):
     """Raised when there is an invalid or missing configuration."""
     pass
 
 
-class ProviderError(BlogForgeError):
+class ProviderError(BForgeError):
     """Base exception for external AI and search provider errors."""
     pass
 

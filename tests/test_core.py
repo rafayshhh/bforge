@@ -20,7 +20,7 @@ from app.core.exceptions import (
 def test_constants():
     """Verify core application constants are defined and non-empty."""
     assert hasattr(constants, "APP_NAME")
-    assert constants.APP_NAME == "BlogForge"
+    assert constants.APP_NAME == "BForge"
     assert hasattr(constants, "APP_VERSION")
     assert constants.APP_VERSION == "1.0.0"
 
@@ -66,7 +66,7 @@ def test_setup_logging_initialization(tmp_path, monkeypatch):
         assert root.level == logging.DEBUG
         assert len(root.handlers) >= 2  # StreamHandler + FileHandler
 
-        log_file = tmp_path / "logs" / "blogforge.log"
+        log_file = tmp_path / "logs" / "bforge.log"
         assert log_file.exists()
 
         test_logger = logging.getLogger("test_core")
@@ -137,6 +137,7 @@ def test_exception_hierarchy():
 
 def test_config_thinking_level_and_model(monkeypatch):
     """Verify get_thinking_level and get_model return defaults and validate inputs."""
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
     monkeypatch.delenv("GEMINI_THINKING_LEVEL", raising=False)
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
 

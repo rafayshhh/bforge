@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-# BlogForge Linux/macOS launcher
+﻿#!/usr/bin/env bash
+# BForge Linux/macOS launcher
 
 set -e
 

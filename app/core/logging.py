@@ -1,4 +1,4 @@
-"""Logging configuration for BlogForge."""
+"""Logging configuration for BForge."""
 
 import os
 import logging
@@ -12,7 +12,7 @@ def setup_logging(log_level: Optional[str] = None) -> None:
 
     logs_dir = os.path.join(os.getcwd(), "logs")
     os.makedirs(logs_dir, exist_ok=True)
-    log_file = os.path.join(logs_dir, "blogforge.log")
+    log_file = os.path.join(logs_dir, "bforge.log")
 
     formatter = logging.Formatter(
         fmt="%(asctime)s [%(levelname)s] [%(name)s]: %(message)s",

@@ -1,8 +1,8 @@
-# Security Policy
+﻿# Security Policy
 
 ## Supported Versions
 
-The following table outlines the status of currently maintained releases of BlogForge:
+The following table outlines the status of currently maintained releases of BForge:
 
 | Version | Supported          |
 | ------- | ------------------ |
@@ -13,7 +13,7 @@ The following table outlines the status of currently maintained releases of Blog
 
 ## Reporting a Vulnerability
 
-We take the security and privacy of BlogForge very seriously. As BlogForge is a local-first application handling local files and AI credentials, securing environment variables and API integrations is paramount.
+We take the security and privacy of BForge very seriously. As BForge is a local-first application handling local files and AI credentials, securing environment variables and API integrations is paramount.
 
 If you believe you have discovered a security vulnerability, **please do not open a public GitHub issue**.
 
@@ -28,8 +28,8 @@ If you believe you have discovered a security vulnerability, **please do not ope
 
 ---
 
-## Best Practices for BlogForge Users
+## Best Practices for BForge Users
 
 - **Keep `.env` Private:** Never commit `.env` or files containing `GEMINI_API_KEY` to public repositories.
-- **Review Research Sources:** BlogForge includes system-level safeguards against prompt injection from scraped web data, but users should always inspect external research sources.
+- **Review Research Sources:** BForge includes system-level safeguards against prompt injection from scraped web data, but users should always inspect external research sources.
 - **Regular Updates:** Keep dependencies updated using `pip install --upgrade -r requirements.txt`.

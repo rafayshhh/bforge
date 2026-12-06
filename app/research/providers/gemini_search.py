@@ -8,6 +8,7 @@ from google import genai
 from google.genai import types
 
 from app.core.exceptions import ProviderAuthenticationError, ProviderError
+from app.providers.gemini import GeminiProvider
 from app.research.models import SearchLandscape, SearchQuestion, SearchResult
 from app.research.providers.base import SearchProvider
 
@@ -33,6 +34,7 @@ class GeminiSearchProvider(SearchProvider):
         config = types.GenerateContentConfig(
             tools=[types.Tool(google_search=types.GoogleSearch())],
             temperature=0.2,
+            safety_settings=GeminiProvider.build_safety_settings(),
         )
 
         try:

@@ -1,31 +1,21 @@
-# Changelog
+﻿# Changelog
 
-All notable changes to the BlogForge project will be documented in this file.
+All notable changes to **BForge** are documented here.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [1.0.0] - 2026-11-14
+## [Unreleased]
 
 ### Added
-- **Desktop Application (PySide6):** Modern dark cyber aesthetic UI with custom color palette and responsive controls.
-- **Project & Brand Governance:** Full local CRUD for multiple brand profiles, including tone, writing style, vocabulary guidelines, products, and internal linking strategies.
-- **Context Filtering Engine:** Automatic topic-aware extraction of relevant products and internal URLs to inject into article generation prompts without bloating context.
-- **Multi-Stage Generation Pipeline:**
-  - Automated outline generator structuring logical H2/H3 headings and section objectives.
-  - Section-by-section iterative writer with live progress tracking and intermediate auto-saving.
-  - Critical fact-checking and repetition audit reviewer.
-  - Contextual FAQ generator.
-- **Content Research Engine:** Strategic search query generation, competitive landscape analysis, and gap detection.
-- **Exporters:** Multi-format export to Markdown, semantic HTML, and structured JSON.
-- **Next.js Integration:** Direct export and directory connection verification for Next.js static site generator workflows.
-- **Configuration & Security:**
-  - Secure `.env` local loading with `.env.example` template.
-  - `SYSTEM_DEFENSE` prompt shielding preventing prompt injection from external research sources.
-  - Dynamic Gemini model selection supporting `gemini-3.7-flash` and `gemini-3.1-pro-preview`.
-  - In-app live connection tester verifying credentials against Google GenAI.
-- **Developer Experience:**
-  - Automated test suite using `pytest` covering domain models, services, exporters, and generation pipeline.
-  - Windows (`setup.bat`, `run.bat`) and Unix (`run.sh`) launch scripts.
-  - GitHub Actions CI workflow for Python 3.11, 3.12, and 3.13.
-  - Comprehensive documentation: Architecture, Development, Deployment, API, Contributing, and Security guidelines.
+- **Claude / ChatGPT-Style AI Chat:** Centered Markdown conversation stream, clickable starter prompt chips, unified rounded multi-line composer (`Enter` to send, `Shift+Enter` for newline), and inline source verification badges.
+- **First-Launch Onboarding Wizard:** 3-step setup on first run for theme selection and Gemini / NVIDIA NIM / Groq API key configuration.
+- **Interactive Tutorial:** Live readiness checklist, animated progress bar, and one-click sample tryouts across Research, Fact-Check, and AI Chat.
+- **Deep Web & Historical Archive Search:** Added Wayback Machine CDX API, Semantic Scholar, and live web page excerpt extraction.
+- **Live Source Verification:** Concurrent HTTP reachability checks (`verify_url_reachable`) with 404/410 dead-link filtering.
+- **Smooth UI Animations:** `AnimatedThinkingPill`, `ToastBanner`, and tab fade-in transitions.
+- **One-Click Launchers:** Added `start.bat` (Windows) and `start.sh` (macOS/Linux).
+
+### Removed
+- Removed Reddit search integration and all Reddit UI/doc references.
+- Removed obsolete BlogForge article/project/screenshot scripts and stale audit/history files.
+
+## [1.0.0] - 2026-11-14
+- Initial release of BForge Desktop Studio.

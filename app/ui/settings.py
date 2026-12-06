@@ -1,4 +1,4 @@
-"""Google Gemini configuration, model selection, reasoning budget, and API key management view."""
+"""AI Provider configuration, model selection, reasoning budget, Voice TTS, and API key management view."""
 
 import os
 import platform
@@ -11,50 +11,98 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import QThread, Signal, QUrl, Qt
 from PySide6.QtGui import QDesktopServices
 from app.core.constants import APP_NAME, APP_VERSION
-from app.core.config import save_config_value, get_thinking_level
+from app.core.config import (
+    save_config_value,
+    get_thinking_level,
+    get_safety_threshold,
+    get_active_provider_name,
+    get_active_model,
+    get_active_api_key,
+    get_groq_api_key,
+    get_groq_tts_model,
+    get_groq_tts_voice,
+    get_theme_mode,
+)
 from app.providers.gemini import GeminiProvider
+from app.providers.nvidia import NvidiaProvider
+from app.providers.groq_tts import GroqTTSProvider
+from app.ui.theme import (
+    BORDER_SUBTLE,
+    ERROR,
+    INFO,
+    SUCCESS,
+    TEXT_MUTED,
+    TEXT_SECONDARY,
+    get_palette,
+)
 
 
 class TestConnectionThread(QThread):
-    """Asynchronously runs diagnostics against Google Gemini."""
+    """Asynchronously runs diagnostics against the selected AI provider."""
     __test__ = False
     result = Signal(bool, str)
 
-    def __init__(self, api_key: str = "", model: str = "gemini-3.8-flash"):
+    def __init__(self, api_key: str = "", model: str = "gemini-3.8-flash", provider_name: str = "gemini"):
         super().__init__()
         self.api_key = api_key
         self.model = model
+        self.provider_name = provider_name
 
     def run(self):
         try:
-            success, msg, _ = GeminiProvider.diagnose_connection(
+            cls = NvidiaProvider if self.provider_name == "nvidia" else GeminiProvider
+            success, msg, _ = cls.diagnose_connection(
                 api_key=self.api_key, model=self.model
             )
             self.result.emit(success, msg)
         except Exception as e:
-            self.result.emit(False, f"Connection failed (Google Gemini): {str(e)}")
+            self.result.emit(False, f"Connection failed ({self.provider_name}): {str(e)}")
 
 
 class DiscoverModelsThread(QThread):
-    """Discovers accessible Gemini models for the configured account."""
+    """Discovers accessible models for the configured provider account."""
     __test__ = False
     finished_discovery = Signal(bool, list, str)
 
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, provider_name: str = "gemini"):
         super().__init__()
         self.api_key = api_key
+        self.provider_name = provider_name
 
     def run(self):
         try:
-            models = GeminiProvider.list_available_models(self.api_key)
+            cls = NvidiaProvider if self.provider_name == "nvidia" else GeminiProvider
+            models = cls.list_available_models(self.api_key)
             self.finished_discovery.emit(True, models, f"Discovered {len(models)} accessible models.")
         except Exception as e:
             self.finished_discovery.emit(False, [], str(e))
 
 
+class TestGroqTTSThread(QThread):
+    """Asynchronously verifies Groq TTS API key, model, and voice."""
+    __test__ = False
+    result = Signal(bool, str)
+
+    def __init__(self, api_key: str, model: str, voice: str):
+        super().__init__()
+        self.api_key = api_key
+        self.model = model
+        self.voice = voice
+
+    def run(self):
+        try:
+            success, msg, _ = GroqTTSProvider.diagnose_connection(
+                api_key=self.api_key, model=self.model, voice=self.voice
+            )
+            self.result.emit(success, msg)
+        except Exception as e:
+            self.result.emit(False, f"Groq TTS connection failed: {e}")
+
+
 class SettingsWidget(QWidget):
-    """Dedicated configuration studio for Google Gemini AI models, credentials, and storage."""
+    """Configuration studio for AI providers (Gemini & NVIDIA NIM), Groq Voice, and theme."""
     settings_updated = Signal()
+    theme_change_requested = Signal(str)
 
     CANDIDATE_MODELS: List[Tuple[str, str]] = [
         ("gemini-3.8-flash", "Recommended Default"),
@@ -64,10 +112,18 @@ class SettingsWidget(QWidget):
         ("gemini-4-carbon", "Heavy Reasoning Preview"),
     ]
 
+    NVIDIA_CANDIDATE_MODELS: List[Tuple[str, str]] = [
+        ("nvidia/nemotron-3.5-lightning-30b-a3b", "Free Tier Default — Fast & Balanced"),
+        ("nvidia/nemotron-3.5-super-vl-120b-a12b", "Free Tier — Multimodal & Deep Reasoning"),
+        ("nvidia/nemotron-3.5-bolt-e4b", "Free Tier — Ultra-Fast Lightweight"),
+        ("minimaxai/minimax-m3.1-flash", "Free Tier — Fast Academic Synthesis"),
+    ]
+
     def __init__(self):
         super().__init__()
         self.discovery_thread: Optional[DiscoverModelsThread] = None
         self.tester: Optional[TestConnectionThread] = None
+        self.groq_tester: Optional[TestGroqTTSThread] = None
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -84,37 +140,59 @@ class SettingsWidget(QWidget):
         layout.setSpacing(18)
 
         # Header
-        lbl_head = QLabel("Settings & Gemini Model Studio")
+        lbl_head = QLabel("Settings")
         lbl_head.setObjectName("h1")
         layout.addWidget(lbl_head)
 
         lbl_sub = QLabel(
-            "Configure Google Gemini credentials, model selection, reasoning budget, and publishing storage."
+            "Configure Gemini & NVIDIA NIM credentials, Groq Voice, and theme."
         )
         lbl_sub.setObjectName("subtitle")
         layout.addWidget(lbl_sub)
 
         # ---------------------------------------------------------------------
-        # Card 1: Google Gemini API & Credentials
+        # Card 1: AI Provider & Credentials
         # ---------------------------------------------------------------------
         card_api, api_layout = self._create_card_with_layout(
-            "GOOGLE GEMINI API & CREDENTIALS",
-            "Manage Google AI Studio API key and test live connectivity"
+            "AI PROVIDER & CREDENTIALS",
+            "Switch between Google Gemini and NVIDIA NIM, save keys, and test connection"
         )
         api_layout.setSpacing(12)
 
+        row_prov = QHBoxLayout()
+        lbl_prov = QLabel("Active AI Provider:")
+        lbl_prov.setObjectName("caption")
+        lbl_prov.setFixedWidth(180)
+        row_prov.addWidget(lbl_prov)
+
+        self.provider_combo = QComboBox()
+        self.provider_combo.addItem("Google Gemini", "gemini")
+        self.provider_combo.addItem("NVIDIA NIM (Free Developer Tier)", "nvidia")
+        self.provider_combo.setFixedHeight(32)
+        active_prov = get_active_provider_name()
+        idx_prov = self.provider_combo.findData(active_prov)
+        if idx_prov >= 0:
+            self.provider_combo.setCurrentIndex(idx_prov)
+        self.provider_combo.currentIndexChanged.connect(self.on_provider_changed)
+        row_prov.addWidget(self.provider_combo, 1)
+        api_layout.addLayout(row_prov)
+
         # API Key Row
         self.row_api = QHBoxLayout()
-        self.lbl_key = QLabel("Gemini API Key:")
+        self.lbl_key = QLabel("NVIDIA API Key:" if active_prov == "nvidia" else "Gemini API Key:")
         self.lbl_key.setObjectName("caption")
         self.lbl_key.setFixedWidth(180)
         self.row_api.addWidget(self.lbl_key)
 
         self.api_input = QLineEdit()
         self.api_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.api_input.setPlaceholderText("Enter Google Gemini API Key (starts with AIza...)")
+        self.api_input.setPlaceholderText(
+            "Enter NVIDIA NIM API Key (nvapi-...)"
+            if active_prov == "nvidia"
+            else "Enter Google Gemini API Key (starts with AIza...)"
+        )
         self.api_input.setFixedHeight(34)
-        self.api_input.setText(os.getenv("GEMINI_API_KEY", ""))
+        self.api_input.setText(get_active_api_key(active_prov))
         self.row_api.addWidget(self.api_input, 1)
 
         self.btn_toggle_api = QPushButton("Show")
@@ -137,22 +215,22 @@ class SettingsWidget(QWidget):
 
         api_layout.addLayout(self.row_api)
 
-        self.lbl_status = QLabel("Google Gemini engine initialized.")
-        self.lbl_status.setStyleSheet("color: #57534E; font-size: 12px;")
+        self.lbl_status = QLabel("AI engine initialized.")
+        self.lbl_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         api_layout.addWidget(self.lbl_status)
 
         layout.addWidget(card_api)
 
         # ---------------------------------------------------------------------
-        # Card 2: Gemini Model Selection & Reasoning Configuration
+        # Card 2: Model Selection & Reasoning Configuration
         # ---------------------------------------------------------------------
         card_model, model_layout = self._create_card_with_layout(
-            "GEMINI MODEL SELECTION & REASONING CONFIGURATION",
+            "MODEL SELECTION & REASONING CONFIGURATION",
             "Select active model, reasoning depth, and discover account models"
         )
         model_layout.setSpacing(10)
 
-        lbl_m = QLabel("Active Gemini Model")
+        lbl_m = QLabel("Active AI Model")
         lbl_m.setObjectName("caption")
         model_layout.addWidget(lbl_m)
 
@@ -162,10 +240,8 @@ class SettingsWidget(QWidget):
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
         self.model_combo.setFixedHeight(34)
-        for m_id, m_label in self.CANDIDATE_MODELS:
-            self.model_combo.addItem(f"{m_id} — {m_label}", m_id)
-
-        saved_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        self._populate_models_for_provider(active_prov)
+        saved_model = get_active_model(active_prov)
         found = False
         for i in range(self.model_combo.count()):
             if self.model_combo.itemData(i) == saved_model:
@@ -187,13 +263,13 @@ class SettingsWidget(QWidget):
 
         row_meta = QHBoxLayout()
         self.lbl_active_model = QLabel(f"Active Model ID: {saved_model}")
-        self.lbl_active_model.setStyleSheet("color: #57534E; font-size: 12px; font-weight: 500;")
+        self.lbl_active_model.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
         row_meta.addWidget(self.lbl_active_model)
 
         row_meta.addStretch()
 
         self.lbl_th = QLabel("Gemini Thinking Budget:")
-        self.lbl_th.setStyleSheet("color: #57534E; font-size: 12px;")
+        self.lbl_th.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         row_meta.addWidget(self.lbl_th)
 
         self.combo_thinking = QComboBox()
@@ -207,231 +283,159 @@ class SettingsWidget(QWidget):
         row_meta.addWidget(self.combo_thinking)
 
         model_layout.addLayout(row_meta)
+
+        row_safety = QHBoxLayout()
+        lbl_sf = QLabel("Research Safety Filter (Sensitive Topics):")
+        lbl_sf.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        row_safety.addWidget(lbl_sf)
+        row_safety.addStretch()
+
+        self.combo_safety = QComboBox()
+        self.combo_safety.addItem("BLOCK_ONLY_HIGH (Recommended for Research)", "BLOCK_ONLY_HIGH")
+        self.combo_safety.addItem("BLOCK_NONE (Unrestricted Academic Research)", "BLOCK_NONE")
+        self.combo_safety.addItem("BLOCK_MEDIUM_AND_ABOVE (Strict)", "BLOCK_MEDIUM_AND_ABOVE")
+        self.combo_safety.setFixedHeight(28)
+        cur_safety = get_safety_threshold()
+        idx_sf = self.combo_safety.findData(cur_safety)
+        if idx_sf >= 0:
+            self.combo_safety.setCurrentIndex(idx_sf)
+        self.combo_safety.currentIndexChanged.connect(self.on_safety_changed)
+        row_safety.addWidget(self.combo_safety)
+        model_layout.addLayout(row_safety)
+
         layout.addWidget(card_model)
 
         # ---------------------------------------------------------------------
-        # Card 3: Storage & Local Publishing Defaults
+        # Card 2b: Groq Voice (STT + TTS)
+        # ---------------------------------------------------------------------
+        card_voice, voice_layout = self._create_card_with_layout(
+            "GROQ VOICE (DICTATION & READ ALOUD)",
+            "Enable hands-free Voice prompts (Whisper STT) and audio playback (Orpheus TTS)"
+        )
+        voice_layout.setSpacing(10)
+
+        row_groq_key = QHBoxLayout()
+        lbl_gk = QLabel("Groq API Key:")
+        lbl_gk.setObjectName("caption")
+        lbl_gk.setFixedWidth(180)
+        row_groq_key.addWidget(lbl_gk)
+
+        self.groq_api_input = QLineEdit()
+        self.groq_api_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.groq_api_input.setPlaceholderText("Enter Groq API Key (starts with gsk_...)")
+        self.groq_api_input.setFixedHeight(34)
+        self.groq_api_input.setText(get_groq_api_key())
+        row_groq_key.addWidget(self.groq_api_input, 1)
+
+        self.btn_toggle_groq = QPushButton("Show")
+        self.btn_toggle_groq.setObjectName("ghostBtn")
+        self.btn_toggle_groq.setFixedHeight(34)
+        self.btn_toggle_groq.setFixedWidth(64)
+        self.btn_toggle_groq.clicked.connect(self.toggle_groq_visibility)
+        row_groq_key.addWidget(self.btn_toggle_groq)
+
+        self.btn_save_groq = QPushButton("Save Voice")
+        self.btn_save_groq.setObjectName("primaryBtn")
+        self.btn_save_groq.setFixedHeight(34)
+        self.btn_save_groq.clicked.connect(self.save_groq_settings)
+        row_groq_key.addWidget(self.btn_save_groq)
+
+        self.btn_test_groq = QPushButton("Test Voice")
+        self.btn_test_groq.setFixedHeight(34)
+        self.btn_test_groq.clicked.connect(self.test_groq_connection)
+        row_groq_key.addWidget(self.btn_test_groq)
+        voice_layout.addLayout(row_groq_key)
+
+        row_groq_opts = QHBoxLayout()
+        row_groq_opts.setSpacing(12)
+
+        lbl_gm = QLabel("Groq TTS Model:")
+        lbl_gm.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        row_groq_opts.addWidget(lbl_gm)
+
+        self.groq_model_combo = QComboBox()
+        self.groq_model_combo.setFixedHeight(30)
+        for gm in GroqTTSProvider.SUPPORTED_MODELS:
+            self.groq_model_combo.addItem(gm, gm)
+        saved_gm = get_groq_tts_model()
+        idx_gm = self.groq_model_combo.findData(saved_gm)
+        if idx_gm >= 0:
+            self.groq_model_combo.setCurrentIndex(idx_gm)
+        self.groq_model_combo.currentIndexChanged.connect(self._on_groq_model_changed)
+        row_groq_opts.addWidget(self.groq_model_combo, 1)
+
+        lbl_gv = QLabel("Voice:")
+        lbl_gv.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        row_groq_opts.addWidget(lbl_gv)
+
+        self.groq_voice_combo = QComboBox()
+        self.groq_voice_combo.setFixedHeight(30)
+        self._populate_groq_voices(saved_gm)
+        row_groq_opts.addWidget(self.groq_voice_combo)
+        voice_layout.addLayout(row_groq_opts)
+
+        self.lbl_groq_status = QLabel(
+            "Groq TTS configured." if get_groq_api_key() else "Groq API key not configured (optional)."
+        )
+        self.lbl_groq_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        voice_layout.addWidget(self.lbl_groq_status)
+
+        layout.addWidget(card_voice)
+
+        # ---------------------------------------------------------------------
+        # Card 3: Appearance & Local Research Storage
         # ---------------------------------------------------------------------
         card_storage, store_layout = self._create_card_with_layout(
-            "LOCAL PUBLISHING & STORAGE",
-            "File paths for documents, drafts, and research"
+            "APPEARANCE & LOCAL STORAGE",
+            "Theme preference and local-first research folders"
         )
-        store_layout.setSpacing(6)
+        store_layout.setSpacing(8)
+
+        row_theme = QHBoxLayout()
+        lbl_theme = QLabel("Color Theme:")
+        lbl_theme.setMinimumWidth(185)
+        lbl_theme.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
+        row_theme.addWidget(lbl_theme)
+
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem("Dark Obsidian (Logo Default)", "dark")
+        self.theme_combo.addItem("Light Lavender Paper", "light")
+        self.theme_combo.setFixedHeight(30)
+        idx_th_mode = self.theme_combo.findData(get_theme_mode())
+        if idx_th_mode >= 0:
+            self.theme_combo.setCurrentIndex(idx_th_mode)
+        self.theme_combo.currentIndexChanged.connect(
+            lambda: self.theme_change_requested.emit(str(self.theme_combo.currentData() or "dark"))
+        )
+        row_theme.addWidget(self.theme_combo, 1)
+        store_layout.addLayout(row_theme)
 
         store_info = [
-            ("Projects Directory:", os.path.abspath("data/projects")),
-            ("Articles Storage Directory:", os.path.abspath("data/articles")),
-            ("Drafts & Generation Cache:", os.path.abspath("data/generation")),
-            ("Research Database:", os.path.abspath("data/research")),
+            ("Research Dossiers:", os.path.abspath("data/research")),
+            ("Fact-Check Reports:", os.path.abspath("data/fact_checks")),
         ]
         for title, path in store_info:
             row_s = QHBoxLayout()
             row_s.setSpacing(12)
             lbl_t = QLabel(title)
             lbl_t.setMinimumWidth(185)
-            lbl_t.setStyleSheet("color: #57534E; font-size: 12px; font-weight: 500;")
+            lbl_t.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
             lbl_p = QLabel(path)
             lbl_p.setWordWrap(True)
-            lbl_p.setStyleSheet("color: #8C877F; font-size: 12px; font-family: monospace;")
+            lbl_p.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; font-family: monospace;")
             row_s.addWidget(lbl_t)
             row_s.addWidget(lbl_p, 1)
             store_layout.addLayout(row_s)
 
         layout.addWidget(card_storage)
 
-        # ---------------------------------------------------------------------
-        # Card 4: System Information
-        # ---------------------------------------------------------------------
-        card_sys, sys_layout = self._create_card_with_layout(
-            "SYSTEM RUNTIME INFORMATION",
-            "Local environment and dependencies"
+        # Compact About Strip
+        self._lbl_about = QLabel(
+            f"{APP_NAME} v{APP_VERSION} • 100% Local-First • Zero Telemetry • "
+            f"Python {platform.python_version()}"
         )
-        sys_layout.setSpacing(6)
-
-        sys_info = [
-            ("Application Version:", f"{APP_NAME} v{APP_VERSION}"),
-            ("Python Runtime:", f"{platform.python_version()} ({platform.architecture()[0]})"),
-            ("Operating System:", f"{platform.system()} {platform.release()}"),
-            ("Framework:", "PySide6 (Qt for Python 6.8+)"),
-            ("AI Intelligence Engine:", "Google Gemini (Gemini 3.8 & 4 Series via google-genai SDK)"),
-        ]
-        for title, val in sys_info:
-            row_inf = QHBoxLayout()
-            row_inf.setSpacing(12)
-            lbl_t = QLabel(title)
-            lbl_t.setMinimumWidth(185)
-            lbl_t.setStyleSheet("color: #57534E; font-size: 12px; font-weight: 500;")
-            lbl_v = QLabel(val)
-            lbl_v.setWordWrap(True)
-            lbl_v.setStyleSheet("color: #8C877F; font-size: 12px;")
-            row_inf.addWidget(lbl_t)
-            row_inf.addWidget(lbl_v, 1)
-            sys_layout.addLayout(row_inf)
-
-        layout.addWidget(card_sys)
-
-        # ---------------------------------------------------------------------
-        # Card 5: Support & Transparency
-        # ---------------------------------------------------------------------
-        card_trans, trans_layout = self._create_card_with_layout(
-            "SUPPORT & TRANSPARENCY",
-            "Privacy policy, zero ads, and rate-limiting safeguards"
-        )
-        trans_layout.setSpacing(12)
-
-        row_ad = QHBoxLayout()
-        row_ad.setSpacing(12)
-        lbl_ad_icon = QLabel("🛡️")
-        lbl_ad_icon.setStyleSheet("font-size: 16px;")
-        row_ad.addWidget(lbl_ad_icon)
-
-        col_ad = QVBoxLayout()
-        col_ad.setSpacing(2)
-        lbl_ad_title = QLabel("100% Ad-Free & Local-First")
-        lbl_ad_title.setStyleSheet("color: #1C1917; font-size: 13px; font-weight: 600;")
-        col_ad.addWidget(lbl_ad_title)
-        lbl_ad_sub = QLabel(
-            "Zero advertisements, zero analytics tracking, and zero telemetry. All projects, brand profiles, "
-            "drafts, and articles are saved locally on your disk."
-        )
-        lbl_ad_sub.setWordWrap(True)
-        lbl_ad_sub.setStyleSheet("color: #78716C; font-size: 12px;")
-        col_ad.addWidget(lbl_ad_sub)
-        row_ad.addLayout(col_ad, 1)
-        trans_layout.addLayout(row_ad)
-
-        div_t = QFrame()
-        div_t.setFrameShape(QFrame.Shape.HLine)
-        div_t.setStyleSheet("color: #E7E5E4;")
-        trans_layout.addWidget(div_t)
-
-        row_cap = QHBoxLayout()
-        row_cap.setSpacing(12)
-        lbl_cap_icon = QLabel("⚡")
-        lbl_cap_icon.setStyleSheet("font-size: 16px;")
-        row_cap.addWidget(lbl_cap_icon)
-
-        col_cap = QVBoxLayout()
-        col_cap.setSpacing(2)
-        lbl_cap_title = QLabel("Direct Gemini Connection & Safeguards")
-        lbl_cap_title.setStyleSheet("color: #1C1917; font-size: 13px; font-weight: 600;")
-        col_cap.addWidget(lbl_cap_title)
-        lbl_cap_sub = QLabel(
-            "Requests connect directly to Google Generative AI endpoints. Automatic exponential backoff "
-            "and retry guards prevent API flood."
-        )
-        lbl_cap_sub.setWordWrap(True)
-        lbl_cap_sub.setStyleSheet("color: #78716C; font-size: 12px;")
-        col_cap.addWidget(lbl_cap_sub)
-        row_cap.addLayout(col_cap, 1)
-
-        badge_direct = QLabel("Direct Mode")
-        badge_direct.setStyleSheet("""
-            background-color: #FEF3C7;
-            color: #92400E;
-            border: 1px solid #FDE68A;
-            border-radius: 4px;
-            padding: 4px 8px;
-            font-size: 11px;
-            font-weight: 600;
-        """)
-        row_cap.addWidget(badge_direct)
-        trans_layout.addLayout(row_cap)
-        layout.addWidget(card_trans)
-
-        # ---------------------------------------------------------------------
-        # Card 6: About (Reference Design)
-        # ---------------------------------------------------------------------
-        card_about, about_layout = self._create_card_with_layout(
-            "ABOUT",
-            "Application metadata, developer, and licensing"
-        )
-        about_layout.setSpacing(10)
-
-        # App Identity
-        app_header_row = QHBoxLayout()
-        app_header_row.setSpacing(12)
-        lbl_app_icon = QLabel("✒️")
-        lbl_app_icon.setStyleSheet("font-size: 26px; padding: 2px;")
-        app_header_row.addWidget(lbl_app_icon)
-
-        app_title_col = QVBoxLayout()
-        app_title_col.setSpacing(2)
-        lbl_app_name = QLabel(APP_NAME)
-        lbl_app_name.setStyleSheet(
-            "color: #1C1917; font-size: 16px; font-weight: 700; font-family: 'Newsreader', serif;"
-        )
-        app_title_col.addWidget(lbl_app_name)
-        lbl_app_ver = QLabel(f"{APP_VERSION} (Build 2026.11)")
-        lbl_app_ver.setStyleSheet("color: #78716C; font-size: 12px;")
-        app_title_col.addWidget(lbl_app_ver)
-        app_header_row.addLayout(app_title_col, 1)
-        about_layout.addLayout(app_header_row)
-
-        metadata_items = [
-            ("Application Package ID", "com.rafayshhh.blogforge", None),
-            ("Developer", "Muhammad Abdul Rafay", None),
-            ("Website", "https://github.com/rafayshhh/blogforge", self.open_website),
-            ("Privacy Policy", "Local-First Architecture • Zero Telemetry", self.show_privacy_policy),
-            ("Terms of Service", "MIT Open Source License • Safe Commercial Use", self.show_terms_of_service),
-        ]
-
-        for label_text, val_text, action_fn in metadata_items:
-            div_m = QFrame()
-            div_m.setFrameShape(QFrame.Shape.HLine)
-            div_m.setStyleSheet("color: #F0EDE8;")
-            about_layout.addWidget(div_m)
-
-            m_row = QHBoxLayout()
-            m_row.setContentsMargins(0, 4, 0, 4)
-            m_col = QVBoxLayout()
-            m_col.setSpacing(2)
-
-            lbl_title = QLabel(label_text)
-            lbl_title.setStyleSheet("color: #1C1917; font-size: 13px; font-weight: 500;")
-            m_col.addWidget(lbl_title)
-
-            lbl_detail = QLabel(val_text)
-            detail_color = "#C2410C" if action_fn else "#78716C"
-            lbl_detail.setStyleSheet(f"color: {detail_color}; font-size: 12px;")
-            m_col.addWidget(lbl_detail)
-            m_row.addLayout(m_col, 1)
-
-            if action_fn:
-                btn_act = QPushButton("Open →" if "http" in val_text else "View")
-                btn_act.setObjectName("ghostBtn")
-                btn_act.setFixedHeight(26)
-                btn_act.setCursor(Qt.PointingHandCursor)
-                btn_act.clicked.connect(action_fn)
-                m_row.addWidget(btn_act)
-
-            about_layout.addLayout(m_row)
-
-        div_lic = QFrame()
-        div_lic.setFrameShape(QFrame.Shape.HLine)
-        div_lic.setStyleSheet("color: #F0EDE8;")
-        about_layout.addWidget(div_lic)
-
-        lic_row = QHBoxLayout()
-        lic_row.setContentsMargins(0, 4, 0, 4)
-        lbl_lic_icon = QLabel("📄")
-        lbl_lic_icon.setStyleSheet("font-size: 14px;")
-        lic_row.addWidget(lbl_lic_icon)
-
-        lbl_lic_text = QLabel("Open Source Licenses")
-        lbl_lic_text.setStyleSheet("color: #1C1917; font-size: 13px; font-weight: 500;")
-        lic_row.addWidget(lbl_lic_text, 1)
-
-        btn_lic = QPushButton("›")
-        btn_lic.setObjectName("ghostBtn")
-        btn_lic.setStyleSheet("font-size: 18px; font-weight: 600; padding: 0 10px;")
-        btn_lic.setFixedHeight(26)
-        btn_lic.setCursor(Qt.PointingHandCursor)
-        btn_lic.clicked.connect(self.show_licenses_dialog)
-        lic_row.addWidget(btn_lic)
-
-        about_layout.addLayout(lic_row)
-        layout.addWidget(card_about)
+        self._lbl_about.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+        layout.addWidget(self._lbl_about)
 
         layout.addStretch()
 
@@ -449,52 +453,41 @@ class SettingsWidget(QWidget):
     def _create_card_with_layout(self, title: str, subtitle: str) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
         card.setObjectName("settingsCard")
-        card.setStyleSheet("""
-            #settingsCard {
-                background-color: #FFFFFF;
-                border: 1px solid #E0DDD5;
-                border-radius: 6px;
-            }
-            #settingsCard QLabel {
-                background-color: transparent;
-                border: none;
-                border-radius: 0px;
-                padding: 0px;
-            }
-        """)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(18, 16, 18, 16)
         card_layout.setSpacing(8)
 
         lbl_head = QLabel(title)
         lbl_head.setStyleSheet(
-            "color: #9A3412; font-size: 11px; font-weight: 700; letter-spacing: 0.7px;"
+            f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 700; letter-spacing: 0.7px;"
         )
         card_layout.addWidget(lbl_head)
 
         if subtitle:
             lbl_sub = QLabel(subtitle)
             lbl_sub.setWordWrap(True)
-            lbl_sub.setStyleSheet("color: #78716C; font-size: 12px;")
+            lbl_sub.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
             card_layout.addWidget(lbl_sub)
 
         div_head = QFrame()
         div_head.setFrameShape(QFrame.Shape.HLine)
-        div_head.setStyleSheet("color: #EFECE4;")
+        div_head.setStyleSheet(f"color: {BORDER_SUBTLE};")
         card_layout.addWidget(div_head)
 
         return card, card_layout
 
     def get_selected_provider(self) -> str:
-        return "gemini"
+        return self._current_provider()
 
     def _refresh_key_status(self):
+        prov = self._current_provider()
+        label = "NVIDIA NIM" if prov == "nvidia" else "Google Gemini"
         key_len = len(self.api_input.text().strip())
         if key_len:
-            self.lbl_status.setText(f"Google Gemini configured ({key_len} char API key present).")
+            self.lbl_status.setText(f"{label} configured ({key_len} char API key present).")
         else:
-            self.lbl_status.setText("Google Gemini API key is not configured.")
-        self.lbl_status.setStyleSheet("color: #57534E; font-size: 12px;")
+            self.lbl_status.setText(f"{label} API key is not configured.")
+        self.lbl_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
 
     def toggle_api_visibility(self):
         if self.api_input.echoMode() == QLineEdit.EchoMode.Password:
@@ -504,19 +497,66 @@ class SettingsWidget(QWidget):
             self.api_input.setEchoMode(QLineEdit.EchoMode.Password)
             self.btn_toggle_api.setText("Show")
 
+    def _current_provider(self) -> str:
+        val = self.provider_combo.currentData() if hasattr(self, "provider_combo") else None
+        return str(val or "gemini").lower().strip()
+
+    def _populate_models_for_provider(self, prov: str) -> None:
+        self.model_combo.blockSignals(True)
+        self.model_combo.clear()
+        models = self.NVIDIA_CANDIDATE_MODELS if prov == "nvidia" else self.CANDIDATE_MODELS
+        for m_id, m_label in models:
+            self.model_combo.addItem(f"{m_id} — {m_label}", m_id)
+        saved_model = get_active_model(prov)
+        found = False
+        for i in range(self.model_combo.count()):
+            if self.model_combo.itemData(i) == saved_model:
+                self.model_combo.setCurrentIndex(i)
+                found = True
+                break
+        if not found and saved_model:
+            self.model_combo.addItem(f"{saved_model} (Custom)", saved_model)
+            self.model_combo.setCurrentIndex(self.model_combo.count() - 1)
+        self.model_combo.blockSignals(False)
+
+    def on_provider_changed(self, _index: int) -> None:
+        prov = self._current_provider()
+        save_config_value("AI_PROVIDER", prov)
+        if prov == "nvidia":
+            self.lbl_key.setText("NVIDIA API Key:")
+            self.api_input.setPlaceholderText("Enter NVIDIA NIM API Key (nvapi-...)")
+        else:
+            self.lbl_key.setText("Gemini API Key:")
+            self.api_input.setPlaceholderText("Enter Google Gemini API Key (starts with AIza...)")
+        self.api_input.setText(get_active_api_key(prov))
+        self._populate_models_for_provider(prov)
+        active_m = self.get_selected_model()
+        self.lbl_active_model.setText(f"Active Model ID: {active_m}")
+        label = "NVIDIA NIM" if prov == "nvidia" else "Google Gemini"
+        self.lbl_status.setText(f"Switched active AI provider to {label}.")
+        self.settings_updated.emit()
+
     def save_provider_settings(self):
+        prov = self._current_provider()
         key = self.api_input.text().strip()
         if not key:
-            QMessageBox.warning(self, "Invalid Key", "Gemini API key cannot be empty.")
+            label = "NVIDIA" if prov == "nvidia" else "Gemini"
+            QMessageBox.warning(self, "Invalid Key", f"{label} API key cannot be empty.")
             return
 
         model = self.get_selected_model()
-        save_config_value("AI_PROVIDER", "gemini")
-        save_config_value("GEMINI_API_KEY", key)
-        save_config_value("GEMINI_MODEL", model)
+        save_config_value("AI_PROVIDER", prov)
+        if prov == "nvidia":
+            save_config_value("NVIDIA_API_KEY", key)
+            save_config_value("NVIDIA_MODEL", model)
+            label = "NVIDIA NIM"
+        else:
+            save_config_value("GEMINI_API_KEY", key)
+            save_config_value("GEMINI_MODEL", model)
+            label = "Google Gemini"
 
-        self.lbl_status.setText(f"✓ Settings for Google Gemini ({model}) saved successfully.")
-        self.lbl_status.setStyleSheet("color: #15803D; font-size: 12px; font-weight: 500;")
+        self.lbl_status.setText(f"✓ Settings for {label} ({model}) saved successfully.")
+        self.lbl_status.setStyleSheet(f"color: {SUCCESS}; font-size: 12px; font-weight: 500;")
         self.settings_updated.emit()
 
     def save_api_key(self):
@@ -538,14 +578,16 @@ class SettingsWidget(QWidget):
         cleaned = text.split(" — ")[0].strip() if " — " in text else text.strip()
         if cleaned:
             self.lbl_active_model.setText(f"Active Model ID: {cleaned}")
-            save_config_value("GEMINI_MODEL", cleaned)
+            env_key = "NVIDIA_MODEL" if self._current_provider() == "nvidia" else "GEMINI_MODEL"
+            save_config_value(env_key, cleaned)
             self.settings_updated.emit()
 
     def on_model_changed(self):
         model_id = self.get_selected_model()
         if model_id:
             self.lbl_active_model.setText(f"Active Model ID: {model_id}")
-            save_config_value("GEMINI_MODEL", model_id)
+            env_key = "NVIDIA_MODEL" if self._current_provider() == "nvidia" else "GEMINI_MODEL"
+            save_config_value(env_key, model_id)
             self.settings_updated.emit()
 
     def cleanup_threads(self) -> None:
@@ -554,30 +596,103 @@ class SettingsWidget(QWidget):
             self.tester.wait(1500)
         if self.discovery_thread and self.discovery_thread.isRunning():
             self.discovery_thread.wait(1500)
+        if self.groq_tester and self.groq_tester.isRunning():
+            self.groq_tester.wait(1500)
+
+    def _populate_groq_voices(self, model_id: str) -> None:
+        self.groq_voice_combo.blockSignals(True)
+        self.groq_voice_combo.clear()
+        voices = GroqTTSProvider.MODEL_VOICES.get(model_id, GroqTTSProvider.ALL_VOICES)
+        for v in voices:
+            self.groq_voice_combo.addItem(v, v)
+        saved_v = get_groq_tts_voice()
+        idx = self.groq_voice_combo.findData(saved_v)
+        if idx >= 0:
+            self.groq_voice_combo.setCurrentIndex(idx)
+        self.groq_voice_combo.blockSignals(False)
+
+    def _on_groq_model_changed(self) -> None:
+        model_id = str(self.groq_model_combo.currentData() or GroqTTSProvider.DEFAULT_MODEL)
+        self._populate_groq_voices(model_id)
+
+    def toggle_groq_visibility(self) -> None:
+        if self.groq_api_input.echoMode() == QLineEdit.EchoMode.Password:
+            self.groq_api_input.setEchoMode(QLineEdit.EchoMode.Normal)
+            self.btn_toggle_groq.setText("Hide")
+        else:
+            self.groq_api_input.setEchoMode(QLineEdit.EchoMode.Password)
+            self.btn_toggle_groq.setText("Show")
+
+    def save_groq_settings(self) -> None:
+        key = self.groq_api_input.text().strip()
+        if not key:
+            QMessageBox.warning(self, "Invalid Key", "Groq API key cannot be empty.")
+            return
+        model_id = str(self.groq_model_combo.currentData() or GroqTTSProvider.DEFAULT_MODEL)
+        voice_id = str(self.groq_voice_combo.currentData() or GroqTTSProvider.DEFAULT_VOICE)
+        save_config_value("GROQ_API_KEY", key)
+        save_config_value("GROQ_TTS_MODEL", model_id)
+        save_config_value("GROQ_TTS_VOICE", voice_id)
+        self.lbl_groq_status.setText(f"✓ Groq TTS saved ({model_id}, voice '{voice_id}').")
+        self.lbl_groq_status.setStyleSheet(f"color: {SUCCESS}; font-size: 12px; font-weight: 500;")
+        self.settings_updated.emit()
+
+    def test_groq_connection(self) -> None:
+        key = self.groq_api_input.text().strip()
+        model_id = str(self.groq_model_combo.currentData() or GroqTTSProvider.DEFAULT_MODEL)
+        voice_id = str(self.groq_voice_combo.currentData() or GroqTTSProvider.DEFAULT_VOICE)
+        if not key:
+            QMessageBox.warning(self, "Key Required", "Enter a Groq API key first to test Voice Speaking.")
+            return
+        self.btn_test_groq.setEnabled(False)
+        self.lbl_groq_status.setText(f"Testing Groq TTS ({model_id}, voice '{voice_id}')...")
+        self.lbl_groq_status.setStyleSheet(f"color: {INFO}; font-size: 12px;")
+        self.groq_tester = TestGroqTTSThread(api_key=key, model=model_id, voice=voice_id)
+        self.groq_tester.result.connect(self._on_groq_test_result)
+        self.groq_tester.start()
+
+    def _on_groq_test_result(self, success: bool, message: str) -> None:
+        self.btn_test_groq.setEnabled(True)
+        if success:
+            self.lbl_groq_status.setText(f"✓ {message}")
+            self.lbl_groq_status.setStyleSheet(f"color: {SUCCESS}; font-size: 12px; font-weight: 500;")
+        else:
+            self.lbl_groq_status.setText(f"✕ {message}")
+            self.lbl_groq_status.setStyleSheet(f"color: {ERROR}; font-size: 12px;")
 
     def on_thinking_changed(self, text: str):
         save_config_value("GEMINI_THINKING_LEVEL", text)
         self.settings_updated.emit()
 
+    def on_safety_changed(self, _index: int):
+        val = self.combo_safety.currentData()
+        if val:
+            save_config_value("GEMINI_SAFETY_THRESHOLD", str(val))
+            self.lbl_status.setText(f"Research safety filter updated to '{val}'.")
+            self.settings_updated.emit()
+
     def discover_models(self):
+        prov = self._current_provider()
         key = self.api_input.text().strip()
         if not key:
-            QMessageBox.warning(self, "Key Required", "Enter a Gemini API key first to discover models.")
+            label = "NVIDIA" if prov == "nvidia" else "Gemini"
+            QMessageBox.warning(self, "Key Required", f"Enter a {label} API key first to discover models.")
             return
 
         self.btn_discover.setEnabled(False)
-        self.lbl_status.setText("Discovering accessible models from Google Gemini API...")
-        self.lbl_status.setStyleSheet("color: #1E3A5F; font-size: 12px;")
+        label = "NVIDIA NIM" if prov == "nvidia" else "Google Gemini"
+        self.lbl_status.setText(f"Discovering accessible models from {label} API...")
+        self.lbl_status.setStyleSheet(f"color: {INFO}; font-size: 12px;")
 
-        self.discovery_thread = DiscoverModelsThread(api_key=key)
+        self.discovery_thread = DiscoverModelsThread(api_key=key, provider_name=prov)
         self.discovery_thread.finished_discovery.connect(self.on_models_discovered)
         self.discovery_thread.start()
 
     def on_models_discovered(self, success: bool, models: list, message: str):
         self.btn_discover.setEnabled(True)
         if success and models:
-            self.lbl_status.setText(f"Verified {len(models)} accessible models from your Google AI Studio account.")
-            self.lbl_status.setStyleSheet("color: #15803D; font-size: 12px; font-weight: 500;")
+            self.lbl_status.setText(f"Verified {len(models)} accessible models from your account.")
+            self.lbl_status.setStyleSheet(f"color: {SUCCESS}; font-size: 12px; font-weight: 500;")
 
             existing_models = [self.model_combo.itemData(i) for i in range(self.model_combo.count())]
             for m in models:
@@ -585,17 +700,19 @@ class SettingsWidget(QWidget):
                     self.model_combo.addItem(f"{m} (Verified)", m)
         else:
             self.lbl_status.setText(f"✕ {message}")
-            self.lbl_status.setStyleSheet("color: #B91C1C; font-size: 12px;")
+            self.lbl_status.setStyleSheet(f"color: {ERROR}; font-size: 12px;")
 
     def test_connection(self):
+        prov = self._current_provider()
         key = self.api_input.text().strip()
         selected_model = self.get_selected_model()
 
         self.btn_test.setEnabled(False)
-        self.lbl_status.setText(f"Testing connection to Google Gemini with model '{selected_model}'...")
-        self.lbl_status.setStyleSheet("color: #1E3A5F; font-size: 12px;")
+        label = "NVIDIA NIM" if prov == "nvidia" else "Google Gemini"
+        self.lbl_status.setText(f"Testing connection to {label} with model '{selected_model}'...")
+        self.lbl_status.setStyleSheet(f"color: {INFO}; font-size: 12px;")
 
-        self.tester = TestConnectionThread(api_key=key, model=selected_model)
+        self.tester = TestConnectionThread(api_key=key, model=selected_model, provider_name=prov)
         self.tester.result.connect(self.on_test_result)
         self.tester.start()
 
@@ -603,28 +720,28 @@ class SettingsWidget(QWidget):
         self.btn_test.setEnabled(True)
         if success:
             self.lbl_status.setText(f"✓ {message}")
-            self.lbl_status.setStyleSheet("color: #15803D; font-size: 12px; font-weight: 500;")
+            self.lbl_status.setStyleSheet(f"color: {SUCCESS}; font-size: 12px; font-weight: 500;")
         else:
             self.lbl_status.setText(f"✕ {message}")
-            self.lbl_status.setStyleSheet("color: #B91C1C; font-size: 12px;")
+            self.lbl_status.setStyleSheet(f"color: {ERROR}; font-size: 12px;")
 
     def open_website(self):
-        """Opens the official BlogForge repository in user default browser."""
-        QDesktopServices.openUrl(QUrl("https://github.com/rafayshhh/blogforge"))
+        """Opens the official BForge repository in user default browser."""
+        QDesktopServices.openUrl(QUrl("https://github.com/rafayshhh/bforge"))
 
     def show_privacy_policy(self):
         """Displays the local-first transparency policy."""
         msg = (
-            "<h3>BlogForge Privacy & Local-First Architecture</h3>"
-            "<p><b>Zero Telemetry & Local-First:</b> BlogForge operates completely on your local machine. "
+            "<h3>BForge Privacy & Local-First Architecture</h3>"
+            "<p><b>Zero Telemetry & Local-First:</b> BForge operates completely on your local machine. "
             "Zero user data, telemetry, analytics, drafts, or article contents are transmitted to any external server "
-            "except the official Google Gemini API when generating or researching content.</p>"
-            "<p><b>API Key Security:</b> Your Google Gemini API key is stored locally in your "
-            "workspace <code>.env</code> file and memory only. It is never transmitted to any third party.</p>"
+            "except the configured AI/TTS APIs when generating, researching, or speaking content.</p>"
+            "<p><b>API Key Security:</b> Your API keys are stored locally in your "
+            "workspace <code>.env</code> file and memory only. They are never transmitted to any third party.</p>"
             "<p><b>Developer:</b> Muhammad Abdul Rafay</p>"
         )
         dlg = QMessageBox(self)
-        dlg.setWindowTitle("BlogForge — Privacy Policy")
+        dlg.setWindowTitle("BForge — Privacy Policy")
         dlg.setText(msg)
         dlg.setTextFormat(Qt.TextFormat.RichText)
         dlg.exec()
@@ -632,8 +749,8 @@ class SettingsWidget(QWidget):
     def show_terms_of_service(self):
         """Displays open source licensing and usage terms."""
         msg = (
-            "<h3>BlogForge Terms of Service</h3>"
-            "<p>BlogForge is released as open-source software under the <b>MIT License</b>.</p>"
+            "<h3>BForge Terms of Service</h3>"
+            "<p>BForge is released as open-source software under the <b>MIT License</b>.</p>"
             "<p>Permission is hereby granted, free of charge, to any person obtaining a copy "
             "of this software and associated documentation files, to deal in the Software without restriction, "
             "including without limitation the rights to use, copy, modify, merge, publish, distribute, "
@@ -642,7 +759,7 @@ class SettingsWidget(QWidget):
             "<p><b>Developer:</b> Muhammad Abdul Rafay</p>"
         )
         dlg = QMessageBox(self)
-        dlg.setWindowTitle("BlogForge — Terms of Service")
+        dlg.setWindowTitle("BForge — Terms of Service")
         dlg.setText(msg)
         dlg.setTextFormat(Qt.TextFormat.RichText)
         dlg.exec()
@@ -650,32 +767,32 @@ class SettingsWidget(QWidget):
     def show_licenses_dialog(self):
         """Opens interactive viewer for open source components and licenses."""
         dlg = QDialog(self)
-        dlg.setWindowTitle("BlogForge — Open Source Licenses")
+        dlg.setWindowTitle("BForge — Open Source Licenses")
         dlg.setFixedSize(580, 420)
         lay = QVBoxLayout(dlg)
         lay.setContentsMargins(20, 20, 20, 20)
         lay.setSpacing(12)
 
+        p = get_palette()
         lbl = QLabel("Open Source Components & Licenses")
-        lbl.setStyleSheet("font-size: 16px; font-weight: 700; color: #1C1917;")
+        lbl.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {p['TEXT_PRIMARY']};")
         lay.addWidget(lbl)
 
         txt = QTextEdit()
         txt.setReadOnly(True)
         txt.setStyleSheet(
-            "background-color: #F9F8F6; border: 1px solid #E0DDD5; font-family: monospace; font-size: 11px;"
+            f"background-color: {p['BG_APP']}; border: 1px solid {p['BORDER_DEFAULT']}; "
+            f"color: {p['TEXT_PRIMARY']}; font-family: monospace; font-size: 11px;"
         )
         licenses_text = (
-            "BlogForge is powered by open source software:\n\n"
-            "• BlogForge (c) 2026 Muhammad Abdul Rafay — MIT License\n"
+            "BForge is powered by open source software:\n\n"
+            "• BForge (c) 2026 Muhammad Abdul Rafay — MIT License\n"
             "• PySide6 / Qt6 — LGPLv3 License\n"
             "• google-genai — Apache 2.0 License\n"
             "• Pydantic v2 — MIT License\n"
-            "• Bleach & html5lib — Apache 2.0 License\n"
-            "• Python-Markdown — BSD License\n"
-            "• HTTPX — BSD-3-Clause License\n"
-            "• PyYAML — MIT License\n"
-            "• Rich — MIT License\n"
+            "• Requests — Apache 2.0 License\n"
+            "• Pygments — BSD License\n"
+            "• Tenacity — Apache 2.0 License\n"
         )
         txt.setText(licenses_text)
         lay.addWidget(txt, 1)
@@ -687,3 +804,15 @@ class SettingsWidget(QWidget):
         lay.addWidget(btn_close)
 
         dlg.exec()
+
+    def refresh_theme(self) -> None:
+        """Updates inline status and label colors to match the active Light/Dark palette."""
+        p = get_palette()
+        self.lbl_active_model.setStyleSheet(
+            f"color: {p['TEXT_SECONDARY']}; font-size: 12px; font-weight: 500;"
+        )
+        self.lbl_th.setStyleSheet(f"color: {p['TEXT_SECONDARY']}; font-size: 12px;")
+        self.lbl_groq_status.setStyleSheet(f"color: {p['TEXT_MUTED']}; font-size: 12px;")
+        if hasattr(self, "_lbl_about"):
+            self._lbl_about.setStyleSheet(f"color: {p['TEXT_MUTED']}; font-size: 11px;")
+        self._refresh_key_status()

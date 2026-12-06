@@ -3,7 +3,7 @@
 import logging
 import os
 import time
-from typing import Optional, Type, Any, ClassVar
+from typing import Optional, Type, Any, ClassVar, List, Tuple
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
@@ -11,6 +11,7 @@ from google.genai.errors import APIError
 
 from app.providers.base import AIProvider
 from app.models.provider import ProviderResponse, ProviderUsage
+from app.core.config import get_safety_threshold
 from app.core.exceptions import (
     ProviderError,
     ProviderAuthenticationError,
@@ -267,7 +268,8 @@ class GeminiProvider(AIProvider):
         system_instructions: Optional[str] = None,
         model: Optional[str] = None,
         temperature: Optional[float] = None,
-        response_model: Optional[Type[BaseModel]] = None
+        response_model: Optional[Type[BaseModel]] = None,
+        thinking_level: Optional[str] = None,
     ) -> types.GenerateContentConfig:
         """Constructs GenerateContentConfig including thinking options and structured schemas."""
         kwargs: dict[str, Any] = {}
@@ -282,20 +284,43 @@ class GeminiProvider(AIProvider):
         target_lower = target_model.lower()
 
         # Apply thinking configuration for Gemini 3 and Gemini 4 models
+        effective_level = (thinking_level or self.thinking_level or self.DEFAULT_THINKING_LEVEL).lower().strip()
         if "gemini-3" in target_lower or "gemini-4" in target_lower:
             level_enum = self.SUPPORTED_THINKING_LEVELS.get(
-                self.thinking_level, types.ThinkingLevel.MEDIUM
+                effective_level, types.ThinkingLevel.MEDIUM
             )
             kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=level_enum)
 
         # Explicitly disable automatic function calling where not needed
         kwargs["automatic_function_calling"] = types.AutomaticFunctionCallingConfig(disable=True)
 
+        # Configure research-friendly safety thresholds to prevent false-positive blocks
+        kwargs["safety_settings"] = self.build_safety_settings()
+
         if response_model is not None:
             kwargs["response_mime_type"] = "application/json"
             kwargs["response_schema"] = response_model
 
         return types.GenerateContentConfig(**kwargs)
+
+    @staticmethod
+    def build_safety_settings(threshold: Optional[str] = None) -> list[types.SafetySetting]:
+        """Builds Gemini SafetySettings using the configured research safety threshold."""
+        chosen = (threshold or get_safety_threshold()).upper().strip()
+        threshold_map = {
+            "BLOCK_NONE": types.HarmBlockThreshold.BLOCK_NONE,
+            "BLOCK_ONLY_HIGH": types.HarmBlockThreshold.BLOCK_ONLY_HIGH,
+            "BLOCK_MEDIUM_AND_ABOVE": types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
+        }
+        level = threshold_map.get(chosen, types.HarmBlockThreshold.BLOCK_ONLY_HIGH)
+        categories = [
+            types.HarmCategory.HARM_CATEGORY_HARASSMENT,
+            types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+            types.HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+            types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+            types.HarmCategory.HARM_CATEGORY_CIVIC_INTEGRITY,
+        ]
+        return [types.SafetySetting(category=cat, threshold=level) for cat in categories]
 
     def _extract_response_text(self, response: Any) -> str:
         """Extracts text from response, excluding internal thought parts and thought signatures."""
@@ -305,6 +330,12 @@ class GeminiProvider(AIProvider):
         # Inspect candidates and parts if .text is None or not present
         if hasattr(response, "candidates") and response.candidates:
             first_candidate = response.candidates[0]
+            finish_reason = str(getattr(first_candidate, "finish_reason", "") or "").upper()
+            if "SAFETY" in finish_reason or "PROHIBITED" in finish_reason:
+                raise ProviderResponseError(
+                    f"Gemini blocked this response ({finish_reason}). "
+                    "Try setting Research Safety Filter to BLOCK_NONE in Settings for sensitive academic topics."
+                )
             if hasattr(first_candidate, "content") and first_candidate.content:
                 parts = getattr(first_candidate.content, "parts", None)
                 if parts:
@@ -326,15 +357,25 @@ class GeminiProvider(AIProvider):
         prompt: str,
         system_instructions: Optional[str] = None,
         model: Optional[str] = None,
-        temperature: Optional[float] = None
+        temperature: Optional[float] = None,
+        thinking_level: Optional[str] = None,
+        images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> ProviderResponse:
-        """Generates raw text with exponential backoff on transient errors."""
+        """Generates raw text (and optional multimodal image analysis) with exponential backoff."""
         target_model: str = str(model or self.default_model or self.DEFAULT_MODEL)
         config = self._prepare_config(
             system_instructions=system_instructions,
             model=target_model,
-            temperature=temperature
+            temperature=temperature,
+            thinking_level=thinking_level,
         )
+
+        contents: Any = prompt
+        if images:
+            contents = [prompt] + [
+                types.Part.from_bytes(data=img_bytes, mime_type=mime_type)
+                for img_bytes, mime_type in images
+            ]
 
         max_attempts = 3
         delay = 2.0
@@ -344,7 +385,7 @@ class GeminiProvider(AIProvider):
                 logger.info(f"Generation request started (model: {target_model})")
                 response = self.client.models.generate_content(
                     model=target_model,
-                    contents=prompt,
+                    contents=contents,
                     config=config
                 )
 
@@ -381,13 +422,42 @@ class GeminiProvider(AIProvider):
 
         raise ProviderError("Generation failed.")
 
+    def generate_stream(
+        self,
+        prompt: str,
+        system_instructions: Optional[str] = None,
+        model: Optional[str] = None,
+        temperature: Optional[float] = None,
+        thinking_level: Optional[str] = None,
+    ):
+        """Yields text chunks from Gemini streaming API for responsive UI updates."""
+        target_model: str = str(model or self.default_model or self.DEFAULT_MODEL)
+        config = self._prepare_config(
+            system_instructions=system_instructions,
+            model=target_model,
+            temperature=temperature,
+            thinking_level=thinking_level,
+        )
+        try:
+            for chunk in self.client.models.generate_content_stream(
+                model=target_model,
+                contents=prompt,
+                config=config,
+            ):
+                text = self._extract_response_text(chunk)
+                if text:
+                    yield text
+        except Exception as raw_e:
+            raise self._map_exception(raw_e)
+
     def generate_structured(
         self,
         prompt: str,
         response_model: Type[BaseModel],
         system_instructions: Optional[str] = None,
         model: Optional[str] = None,
-        temperature: Optional[float] = None
+        temperature: Optional[float] = None,
+        thinking_level: Optional[str] = None,
     ) -> Any:
         """Generates structured output parsed into the specified Pydantic model."""
         target_model: str = str(model or self.default_model or self.DEFAULT_MODEL)
@@ -395,7 +465,8 @@ class GeminiProvider(AIProvider):
             system_instructions=system_instructions,
             model=target_model,
             temperature=temperature,
-            response_model=response_model
+            response_model=response_model,
+            thinking_level=thinking_level,
         )
 
         max_attempts = 3

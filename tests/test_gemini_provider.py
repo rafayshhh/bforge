@@ -329,12 +329,12 @@ def test_structured_models_gemini_sdk_schema_compatibility():
     """Verify all Pydantic structured output schemas serialize cleanly for Gemini Developer API."""
     from google import genai
     from google.genai import _transformers as t
-    from app.generation.models import ArticleOutline, ArticleReview, FAQData
+    from app.research.fact_check import _EvaluatedReport, _ExtractedClaims
     from app.research.models import ContentStrategy
     from app.research.engine import QueryList
 
     client = genai.Client(api_key="DUMMY_SCHEMA_CHECK_KEY")
-    for schema_cls in (ArticleOutline, ArticleReview, FAQData, ContentStrategy, QueryList):
+    for schema_cls in (_ExtractedClaims, _EvaluatedReport, ContentStrategy, QueryList):
         converted = t.t_schema(client._api_client, schema_cls)
         assert converted is not None
 

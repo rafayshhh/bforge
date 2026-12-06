@@ -1,8 +1,8 @@
-# Community Code of Conduct
+﻿# Community Code of Conduct
 
 ## Our Pledge
 
-We as members, contributors, and maintainers of the BlogForge project pledge to make participation in our community a harassment-free, welcoming, and inclusive experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, or sexual identity and orientation.
+We as members, contributors, and maintainers of the BForge project pledge to make participation in our community a harassment-free, welcoming, and inclusive experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, or sexual identity and orientation.
 
 ## Standards and Expectations
 

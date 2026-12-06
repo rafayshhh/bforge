@@ -130,6 +130,8 @@ cython_debug/
 # Local Application Data (keep directory structure via .gitkeep)
 data/articles/*
 !data/articles/.gitkeep
+data/fact_checks/*
+!data/fact_checks/.gitkeep
 data/generation/*
 !data/generation/.gitkeep
 data/projects/*

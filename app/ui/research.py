@@ -5,17 +5,24 @@ import uuid
 import json
 from typing import Optional
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QTableWidget, QTableWidgetItem,
     QHeaderView, QTextEdit, QTabWidget, QListWidget, QMessageBox
 )
 from PySide6.QtCore import Qt, QThread, Signal
 
+from app.research.attachments import Attachment
+from app.research.citations import VALID_CITATION_STYLES, format_bibliography
 from app.research.engine import ResearchEngine
-from app.research.providers.gemini_search import GeminiSearchProvider
+from app.research.providers.multi_search import MultiSourceSearchProvider
 from app.research.providers.mock import MockSearchProvider
 from app.research.models import ResearchRun
+from app.core.config import get_active_api_key
 from app.providers.factory import resolve_active_provider
+from app.ui.components.animations import AnimatedThinkingPill
+from app.ui.components.model_selector import AttachmentBar, ModelSelectorBar
+from app.ui.components.voice_input import VoiceMicButton
+from app.ui.theme import get_palette, TEXT_MUTED
 
 
 class ResearchWorkerThread(QThread):
@@ -28,27 +35,45 @@ class ResearchWorkerThread(QThread):
         depth: str,
         api_key: Optional[str] = None,
         use_live_search: bool = True,
+        scope: str = "all",
+        provider_name: str = "gemini",
+        model: str = "",
+        attachments: Optional[list[Attachment]] = None,
     ):
         super().__init__()
         self.topic = topic
         self.depth = depth
         self.api_key = api_key
         self.use_live_search = use_live_search
+        self.scope = scope
+        self.provider_name = provider_name
+        self.model = model
+        self.attachments = list(attachments or [])
 
     def run(self):
         try:
             key_param = self.api_key if self.api_key else None
-            ai_prov = resolve_active_provider(api_key=key_param)
-            search_prov = (
-                GeminiSearchProvider(api_key=key_param)
-                if self.use_live_search
-                else MockSearchProvider()
+            prov_name = self.provider_name
+            ai_prov = resolve_active_provider(
+                provider_name=prov_name,
+                api_key=key_param,
+                model=self.model or None,
             )
+            if self.use_live_search and self.scope != "offline":
+                search_prov = MultiSourceSearchProvider(scope=self.scope)
+                mode_label = f"real-time {self.scope} sources"
+            else:
+                search_prov = MockSearchProvider()
+                mode_label = "offline mode"
             engine = ResearchEngine(ai_provider=ai_prov, search_provider=search_prov)
 
-            run_result = engine.run_research(topic=self.topic, depth=self.depth)
-            mode_label = "live Google Search grounding" if self.use_live_search else "offline mode"
-            msg = f"Research completed successfully with Google Gemini ({mode_label})."
+            run_result = engine.run_research(
+                topic=self.topic,
+                depth=self.depth,
+                attachments=self.attachments or None,
+            )
+            prov_label = "NVIDIA NIM" if prov_name == "nvidia" else "Google Gemini"
+            msg = f"Research completed with {prov_label} ({self.model or 'default'}, {mode_label})."
             self.finished_research.emit(True, run_result, msg)
         except Exception as e:
             self.finished_research.emit(False, None, f"Research error: {str(e)}")
@@ -90,10 +115,19 @@ class ResearchWidget(QWidget):
         lbl_topic.setObjectName("caption")
         left_layout.addWidget(lbl_topic)
 
+        topic_row = QHBoxLayout()
+        topic_row.setSpacing(6)
         self.topic_input = QLineEdit()
         self.topic_input.setPlaceholderText("e.g. Serverless Architecture Trends 2026")
         self.topic_input.setFixedHeight(34)
-        left_layout.addWidget(self.topic_input)
+        topic_row.addWidget(self.topic_input, 1)
+
+        self.voice_mic_btn = VoiceMicButton(self, label="Voice")
+        self.voice_mic_btn.setFixedHeight(34)
+        self.voice_mic_btn.transcription_ready.connect(self._on_voice_transcribed)
+        self.voice_mic_btn.status_changed.connect(lambda msg: self.lbl_status.setText(msg))
+        topic_row.addWidget(self.voice_mic_btn)
+        left_layout.addLayout(topic_row)
 
         lbl_depth = QLabel("Research Depth")
         lbl_depth.setObjectName("caption")
@@ -109,12 +143,18 @@ class ResearchWidget(QWidget):
         left_layout.addWidget(lbl_mode)
 
         self.search_mode_combo = QComboBox()
-        self.search_mode_combo.addItems([
-            "Live Web Search (Google Gemini)",
-            "Offline Mock Search (Deterministic)",
-        ])
+        self.search_mode_combo.addItem("All Sources (Web, Academic, Archives)", "all")
+        self.search_mode_combo.addItem("Academic & Archives (OpenAlex, arXiv, Archive.org)", "academic")
+        self.search_mode_combo.addItem("Live Web & Wayback Archives", "web")
+        self.search_mode_combo.addItem("Offline Mock Search", "offline")
         self.search_mode_combo.setFixedHeight(32)
         left_layout.addWidget(self.search_mode_combo)
+
+        self.model_selector = ModelSelectorBar(self)
+        left_layout.addWidget(self.model_selector)
+
+        self.attachment_bar = AttachmentBar(self, button_label="Attach PDF / Doc / Image")
+        left_layout.addWidget(self.attachment_bar)
 
         self.btn_run = QPushButton("Run Topic Research")
         self.btn_run.setObjectName("primaryBtn")
@@ -123,8 +163,11 @@ class ResearchWidget(QWidget):
         self.btn_run.clicked.connect(self.start_research)
         left_layout.addWidget(self.btn_run)
 
+        self.thinking_pill = AnimatedThinkingPill(self)
+        left_layout.addWidget(self.thinking_pill)
+
         self.lbl_status = QLabel("Ready for topic research.")
-        self.lbl_status.setStyleSheet("color: #8C877F; font-size: 12px;")
+        self.lbl_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         self.lbl_status.setWordWrap(True)
         left_layout.addWidget(self.lbl_status)
 
@@ -157,12 +200,27 @@ class ResearchWidget(QWidget):
 
         left_layout.addSpacing(10)
 
-        # Bridge: Draft with AI Studio
-        self.btn_draft_studio = QPushButton("Draft with AI Studio →")
+        cite_row = QHBoxLayout()
+        cite_row.setSpacing(6)
+        self.citation_style_combo = QComboBox()
+        self.citation_style_combo.addItems(list(VALID_CITATION_STYLES))
+        self.citation_style_combo.setFixedHeight(30)
+        cite_row.addWidget(self.citation_style_combo, 1)
+
+        self.btn_copy_citations = QPushButton("Copy Citations")
+        self.btn_copy_citations.setObjectName("ghostBtn")
+        self.btn_copy_citations.setFixedHeight(30)
+        self.btn_copy_citations.setToolTip("Copy verified research sources in APA, MLA, IEEE, or BibTeX format")
+        self.btn_copy_citations.clicked.connect(self.copy_citations)
+        cite_row.addWidget(self.btn_copy_citations)
+        left_layout.addLayout(cite_row)
+
+        # Bridge: Send to Fact-Check Studio
+        self.btn_draft_studio = QPushButton("Verify Claims in Fact-Check →")
         self.btn_draft_studio.setObjectName("primaryBtn")
         self.btn_draft_studio.setFixedHeight(34)
         self.btn_draft_studio.setCursor(Qt.PointingHandCursor)
-        self.btn_draft_studio.setToolTip("Open AI Article Production Studio pre-filled with this research.")
+        self.btn_draft_studio.setToolTip("Send extracted claims & strategy to the Fact-Check Studio.")
         self.btn_draft_studio.clicked.connect(self.draft_article_from_research)
         left_layout.addWidget(self.btn_draft_studio)
 
@@ -254,39 +312,54 @@ class ResearchWidget(QWidget):
 
         self.refresh_previous_runs()
 
+    def refresh_models(self) -> None:
+        if hasattr(self, "model_selector"):
+            self.model_selector.refresh_models()
+
     def start_research(self):
         topic = self.topic_input.text().strip()
+        attachments = self.attachment_bar.get_attachments()
         if not topic:
             QMessageBox.warning(self, "Topic Required", "Please enter a topic or keyword brief to research.")
             return
 
-        api_key = os.getenv("GEMINI_API_KEY", "")
+        prov_name = self.model_selector.selected_provider()
+        selected_model = self.model_selector.selected_model()
+        api_key = get_active_api_key(prov_name)
         if not api_key:
+            label = "NVIDIA NIM" if prov_name == "nvidia" else "Google Gemini"
             QMessageBox.warning(
                 self, "Missing API Credentials",
-                "Google Gemini API key not found. Please configure it in Settings first."
+                f"{label} API key not found. Please configure it in Settings first."
             )
             return
 
         self.btn_run.setEnabled(False)
-        self.lbl_status.setText("Synthesizing queries & analyzing landscape...")
+        self.lbl_status.setText("")
+        self.thinking_pill.start(f"Searching & synthesizing ({selected_model})")
         self.queries_list.clear()
         self.sources_table.setRowCount(0)
         self.strategy_view.clear()
 
         depth = self.depth_combo.currentText()
-        use_live = self.search_mode_combo.currentIndex() == 0
+        scope = str(self.search_mode_combo.currentData() or "all")
+        use_live = scope != "offline"
         self.worker = ResearchWorkerThread(
             topic=topic,
             depth=depth,
             api_key=api_key,
             use_live_search=use_live,
+            scope=scope,
+            provider_name=prov_name,
+            model=selected_model,
+            attachments=attachments,
         )
         self.worker.finished_research.connect(self.on_research_complete)
         self.worker.start()
 
     def on_research_complete(self, success: bool, result, message: str):
         self.btn_run.setEnabled(True)
+        self.thinking_pill.stop()
         self.lbl_status.setText(message)
 
         if not success or not result:
@@ -466,47 +539,46 @@ class ResearchWidget(QWidget):
                 QMessageBox.warning(self, "Delete Error", f"Failed to delete research run: {e}")
 
     def draft_article_from_research(self):
-        """Launches AI Article Production Studio pre-filled with this research's topic and sources."""
-        topic = self.topic_input.text().strip()
-        if not topic and self.current_run:
-            topic = self.current_run.topic
-
-        if not topic:
+        """Sends research claims and summary to the Fact-Check Studio."""
+        if not self.current_run:
             QMessageBox.warning(
-                self, "Topic Required",
-                "Please run or select a research topic before launching the drafting studio."
+                self, "Research Required",
+                "Please run or select a research topic first."
             )
             return
 
-        sources = []
-        if self.current_run:
-            if self.current_run.verified_sources:
-                for src in self.current_run.verified_sources[:6]:
-                    sources.append(f"{src.title} ({src.canonical_url})")
-            else:
-                for landscape in self.current_run.search_landscape:
-                    for r in landscape.results:
-                        if r.title:
-                            sources.append(f"{r.title} ({r.url})" if r.url else r.title)
+        claims = [c.claim for c in (self.current_run.grounded_claims or [])[:5]]
+        if not claims and self.current_run.strategy:
+            claims = [self.current_run.strategy.recommended_angle]
+        text_to_check = "\n".join(claims) if claims else self.current_run.topic
 
-        strategy_parts = []
-        if self.current_run and self.current_run.strategy:
-            strategy_parts.append(self.current_run.strategy.recommended_angle)
-        notes_txt = self.notes_editor.toPlainText().strip()
-        if notes_txt:
-            strategy_parts.append(f"Editorial Notes: {notes_txt}")
-        strategy_summary = "\n".join(strategy_parts) if strategy_parts else None
+        if self.main_window and hasattr(self.main_window, "send_to_fact_check"):
+            self.main_window.send_to_fact_check(text_to_check)
 
-        if self.main_window and hasattr(self.main_window, "launch_article_generator_with_context"):
-            self.main_window.launch_article_generator_with_context(
-                topic=topic,
-                sources=sources,
-                strategy=strategy_summary
-            )
-        elif self.main_window and hasattr(self.main_window, "launch_article_generator"):
-            self.main_window.launch_article_generator()
+    def _on_voice_transcribed(self, text: str) -> None:
+        existing = self.topic_input.text().strip()
+        self.topic_input.setText(f"{existing} {text}".strip() if existing else text)
+        self.topic_input.setFocus()
+
+    def copy_citations(self) -> None:
+        """Copies verified sources from the active research run in the selected academic format."""
+        if not self.current_run or not self.current_run.verified_sources:
+            QMessageBox.information(self, "No Sources", "Run topic research first to collect verified sources.")
+            return
+        style = self.citation_style_combo.currentText() or "APA"
+        formatted = "\n\n".join(format_bibliography(self.current_run.verified_sources, style=style))
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(formatted)
+        self.lbl_status.setText(f"Copied {len(self.current_run.verified_sources)} {style} citation(s).")
+
+    def refresh_theme(self) -> None:
+        p = get_palette()
+        self.lbl_status.setStyleSheet(f"color: {p['TEXT_MUTED']}; font-size: 12px;")
 
     def cleanup_threads(self) -> None:
         """Gracefully stops active background worker threads prior to widget teardown."""
+        if hasattr(self, "voice_mic_btn"):
+            self.voice_mic_btn.cleanup()
         if self.worker and self.worker.isRunning():
             self.worker.wait(2000)

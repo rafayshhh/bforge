@@ -1,51 +1,60 @@
-"""Main desktop application window and navigation shell for BlogForge.
-
-Adopts an editorial desktop layout featuring a top navigation chrome,
-active workspace selector, maximized writing canvas, and lightweight status bar.
-"""
+"""Main desktop application window and navigation shell for BForge Student Research Studio."""
 
 import os
-from typing import Optional
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QPushButton, QStackedWidget, QLabel, QComboBox, QStatusBar, QDialog,
-    QFrame
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QStatusBar,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt
 
-from app.core.constants import APP_NAME, APP_VERSION
-from app.projects.service import ProjectService
-from app.projects.models import Project
+from app.core.config import (
+    get_active_api_key,
+    get_active_model,
+    get_active_provider_name,
+    is_onboarding_needed,
+    get_theme_mode,
+    save_config_value,
+)
+from app.core.constants import APP_NAME, APP_VERSION, ICON_PATH, LOGO_PATH
+from app.ui.chat import ChatWidget
+from app.ui.components.animations import fade_in_widget
+from app.ui.components.onboarding import OnboardingDialog
+from app.ui.components.tutorial import TutorialDialog
 from app.ui.dashboard import DashboardWidget
-from app.ui.projects import ProjectsWidget
-from app.ui.articles import ArticlesWidget
+from app.ui.fact_check import FactCheckWidget
 from app.ui.research import ResearchWidget
 from app.ui.settings import SettingsWidget
-from app.ui.components.dialogs import ArticleGeneratorDialog
-from app.ui.components.tutorial import TutorialDialog
+from app.ui.theme import apply_theme, get_current_theme, get_palette, BORDER_DEFAULT, TEXT_MUTED, TEXT_PRIMARY
 
 
 class MainWindow(QMainWindow):
-    """Root application window coordinating navigation views, project context, and status."""
+    """Root application window coordinating Research, Fact-Checking, AI Chat, and Settings."""
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} — Editorial Publishing Studio (v{APP_VERSION})")
+        self.setWindowTitle(f"{APP_NAME} — Academic Research & Fact-Check Studio (v{APP_VERSION})")
+        icon_file = ICON_PATH if os.path.exists(ICON_PATH) else LOGO_PATH
+        if os.path.exists(icon_file):
+            self.setWindowIcon(QIcon(icon_file))
         self.resize(1280, 840)
         self.setMinimumSize(960, 640)
 
-        self.project_service = ProjectService()
-
-        # Root container
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         root_layout = QVBoxLayout(central_widget)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # ---------------------------------------------------------------------
-        # 1. Top Navigation Chrome & Project Switcher (48px)
-        # ---------------------------------------------------------------------
+        # 1. Top Navigation Chrome
         top_header = QFrame()
         top_header.setObjectName("topHeaderBar")
         top_header.setFixedHeight(48)
@@ -53,44 +62,38 @@ class MainWindow(QMainWindow):
         top_layout.setContentsMargins(16, 0, 16, 0)
         top_layout.setSpacing(10)
 
-        # Brand Mark
-        lbl_logo = QLabel("BLOGFORGE")
-        lbl_logo.setStyleSheet("""
+        if os.path.exists(LOGO_PATH):
+            lbl_icon = QLabel()
+            pix = QPixmap(LOGO_PATH).scaled(
+                24, 24,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            lbl_icon.setPixmap(pix)
+            lbl_icon.setFixedSize(26, 26)
+            top_layout.addWidget(lbl_icon)
+
+        self.lbl_logo = QLabel("BFORGE")
+        self.lbl_logo.setStyleSheet(f"""
             font-family: Georgia, serif;
             font-size: 15px;
             font-weight: 700;
-            letter-spacing: 1.2px;
-            color: #1C1917;
+            letter-spacing: 1.4px;
+            color: {TEXT_PRIMARY};
         """)
-        top_layout.addWidget(lbl_logo)
+        top_layout.addWidget(self.lbl_logo)
 
-        # Subtle divider
-        lbl_div = QLabel("│")
-        lbl_div.setStyleSheet("color: #E0DDD5; font-size: 14px;")
-        top_layout.addWidget(lbl_div)
+        self.lbl_div = QLabel("│")
+        self.lbl_div.setStyleSheet(f"color: {BORDER_DEFAULT}; font-size: 14px;")
+        top_layout.addWidget(self.lbl_div)
 
-        # Project Context Selector
-        proj_label = QLabel("Workspace:")
-        proj_label.setStyleSheet("color: #8C877F; font-size: 12px; font-weight: 500;")
-        top_layout.addWidget(proj_label)
-
-        self.project_switcher = QComboBox()
-        self.project_switcher.setFixedHeight(28)
-        self.project_switcher.setMinimumWidth(140)
-        self.project_switcher.setMaximumWidth(200)
-        self.project_switcher.currentIndexChanged.connect(self.on_project_switched)
-        top_layout.addWidget(self.project_switcher)
-
-        top_layout.addSpacing(8)
-
-        # Segmented Navigation Tabs
         self.nav_buttons = []
         nav_items = [
-            ("Home", "Recent articles & workspace overview"),
-            ("Projects", "Editorial style guide, products & links"),
-            ("Writing", "Manuscript editor & publication preview"),
-            ("Research", "Topic exploration, landscapes & strategy"),
-            ("Settings", "AI models, API credentials & preferences")
+            ("Home", "Recent research runs & fact-checks"),
+            ("Research", "Deep academic & web topic exploration"),
+            ("Fact-Check", "Verify claims & statistics against live sources"),
+            ("AI Chat", "Unflagged academic AI chat with model switching & voice"),
+            ("Settings", "Gemini, NVIDIA NIM, Groq Voice & preferences"),
         ]
 
         for idx, (title, tooltip) in enumerate(nav_items):
@@ -105,254 +108,176 @@ class MainWindow(QMainWindow):
 
         top_layout.addStretch()
 
-        # Active Model Indicator
         self.lbl_top_model = QLabel("gemini-3.8-flash")
-        self.lbl_top_model.setStyleSheet("color: #8C877F; font-size: 11px; font-family: monospace;")
-        self.lbl_top_model.setToolTip("Active Google Gemini model")
+        self.lbl_top_model.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; font-family: monospace;")
+        self.lbl_top_model.setToolTip("Active AI model")
         top_layout.addWidget(self.lbl_top_model)
 
         top_layout.addSpacing(6)
 
-        # Quick Action: Guided Tutorial
+        self.btn_theme_toggle = QPushButton("Light" if get_theme_mode() == "dark" else "Dark")
+        self.btn_theme_toggle.setObjectName("ghostBtn")
+        self.btn_theme_toggle.setFixedHeight(28)
+        self.btn_theme_toggle.setCursor(Qt.PointingHandCursor)
+        self.btn_theme_toggle.setToolTip("Toggle between Dark Obsidian and Light Lavender Paper themes.")
+        self.btn_theme_toggle.clicked.connect(self.toggle_theme)
+        top_layout.addWidget(self.btn_theme_toggle)
+
         self.btn_top_tutorial = QPushButton("Tutorial")
         self.btn_top_tutorial.setObjectName("ghostBtn")
         self.btn_top_tutorial.setFixedHeight(28)
         self.btn_top_tutorial.setCursor(Qt.PointingHandCursor)
-        self.btn_top_tutorial.setToolTip("Launch the interactive BlogForge guided tour and workflow tutorial.")
+        self.btn_top_tutorial.setToolTip("Launch the interactive BForge student guide.")
         self.btn_top_tutorial.clicked.connect(self.launch_tutorial)
         top_layout.addWidget(self.btn_top_tutorial)
 
-        # Quick Action: AI Studio
-        self.btn_top_studio = QPushButton("AI Studio")
-        self.btn_top_studio.setObjectName("primaryBtn")
-        self.btn_top_studio.setFixedHeight(28)
-        self.btn_top_studio.setCursor(Qt.PointingHandCursor)
-        self.btn_top_studio.setToolTip("Launch the interactive AI Article Production Studio.")
-        self.btn_top_studio.clicked.connect(self.launch_article_generator)
-        top_layout.addWidget(self.btn_top_studio)
-
         root_layout.addWidget(top_header)
 
-        # ---------------------------------------------------------------------
         # 2. Main Workspace (QStackedWidget)
-        # ---------------------------------------------------------------------
         self.stack = QStackedWidget()
         self.dashboard_view = DashboardWidget()
-        self.projects_view = ProjectsWidget(self)
-        self.articles_view = ArticlesWidget(self)
         self.research_view = ResearchWidget(self)
+        self.fact_check_view = FactCheckWidget(self)
+        self.chat_view = ChatWidget(self)
         self.settings_view = SettingsWidget()
 
-        self.stack.addWidget(self.dashboard_view)  # 0: Home
-        self.stack.addWidget(self.projects_view)   # 1: Projects
-        self.stack.addWidget(self.articles_view)   # 2: Writing
-        self.stack.addWidget(self.research_view)   # 3: Research
-        self.stack.addWidget(self.settings_view)   # 4: Settings
-
-        # Connect internal navigation signals
-        self.dashboard_view.navigate_to.connect(self.switch_tab)
-        self.dashboard_view.open_article_requested.connect(self.open_article_from_dashboard)
-        self.settings_view.settings_updated.connect(self.on_settings_updated)
-
+        self.stack.addWidget(self.dashboard_view)
+        self.stack.addWidget(self.research_view)
+        self.stack.addWidget(self.fact_check_view)
+        self.stack.addWidget(self.chat_view)
+        self.stack.addWidget(self.settings_view)
         root_layout.addWidget(self.stack, 1)
 
-        # ---------------------------------------------------------------------
-        # 3. Bottom Status Bar
-        # ---------------------------------------------------------------------
-        status_bar = QStatusBar()
-        self.setStatusBar(status_bar)
-        self.status_msg = QLabel("Ready")
-        self.status_msg.setStyleSheet("color: #8C877F; font-size: 11px;")
-        status_bar.addWidget(self.status_msg)
+        # 3. Status Bar
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
+        self.status_msg = QLabel("Academic Shield Active — Ready")
+        self.status_bar.addWidget(self.status_msg)
 
-        self.status_right_info = QLabel("BlogForge Local-First Studio")
-        self.status_right_info.setStyleSheet("color: #8C877F; font-size: 11px; margin-right: 12px;")
-        status_bar.addPermanentWidget(self.status_right_info)
+        # Connect signals
+        self.dashboard_view.navigate_to.connect(self.switch_tab)
+        self.dashboard_view.open_research_requested.connect(self.open_research_from_dashboard)
+        self.dashboard_view.open_fact_check_requested.connect(self.open_fact_check_from_dashboard)
+        self.settings_view.settings_updated.connect(self.on_settings_updated)
+        self.settings_view.theme_change_requested.connect(self.set_theme)
 
-        self.refresh_project_switcher()
         self.switch_tab(0)
         self.update_top_model_label()
+        self.refresh_dashboard_state()
+        QTimer.singleShot(120, self._maybe_show_onboarding)
 
     def switch_tab(self, index: int) -> None:
-        """Switches active view and updates top tab button state."""
-        if not (0 <= index < self.stack.count()):
-            return
-        self.stack.setCurrentIndex(index)
-        for i, btn in enumerate(self.nav_buttons):
-            btn.setChecked(i == index)
+        if 0 <= index < self.stack.count():
+            changed = self.stack.currentIndex() != index
+            self.stack.setCurrentIndex(index)
+            for idx, btn in enumerate(self.nav_buttons):
+                btn.setChecked(idx == index)
+            if changed:
+                fade_in_widget(self.stack.currentWidget(), duration=160)
+            if index == 0:
+                self.refresh_dashboard_state()
 
-        tab_names = ["Home", "Projects & Style Guide", "Editorial Writing Studio", "Research", "Settings"]
-        if index < len(tab_names):
-            self.status_msg.setText(f"Active View: {tab_names[index]}")
+    def open_research_from_dashboard(self, path: str) -> None:
+        self.switch_tab(1)
+        if os.path.exists(path):
+            self.research_view.load_run_file(path)
 
-        if index == 0:
-            self.refresh_dashboard_state()
-        elif index == 2:
-            self.articles_view.refresh_articles()
-
-    def refresh_project_switcher(self) -> None:
-        """Reloads projects from disk into top switcher, preserving active selection if present."""
-        current_id = self.project_switcher.currentData()
-        self.project_switcher.blockSignals(True)
-        self.project_switcher.clear()
-        projects = self.project_service.list_projects()
-
-        target_idx = 0
-        for idx, p in enumerate(projects):
-            self.project_switcher.addItem(p.name, p.id)
-            if current_id and p.id == current_id:
-                target_idx = idx
-
-        if not projects:
-            self.project_switcher.addItem("No Projects", None)
-        else:
-            self.project_switcher.setCurrentIndex(target_idx)
-
-        self.project_switcher.blockSignals(False)
-        self.on_project_switched()
-
-    def select_project(self, project_id: Optional[str]) -> None:
-        """Selects a project by ID in the top switcher without re-entrant signals."""
-        if not project_id:
-            return
-        for i in range(self.project_switcher.count()):
-            if self.project_switcher.itemData(i) == project_id:
-                if self.project_switcher.currentIndex() != i:
-                    self.project_switcher.blockSignals(True)
-                    self.project_switcher.setCurrentIndex(i)
-                    self.project_switcher.blockSignals(False)
-                    self.on_project_switched(notify_projects_view=False)
-                break
-
-    def on_project_switched(self, notify_projects_view: bool = True) -> None:
-        """Handles project dropdown selection changes."""
-        proj_id = self.project_switcher.currentData()
-        proj_name = self.project_switcher.currentText()
-        if proj_id:
-            self.dashboard_view.set_active_project_name(proj_name)
-            self.status_msg.setText(f"Active Project: {proj_name}")
-            if notify_projects_view and hasattr(self, "projects_view"):
-                self.projects_view.set_active_project_id(proj_id)
-        else:
-            self.dashboard_view.set_active_project_name("None")
-            self.status_msg.setText("No Active Project (Create one in Projects)")
-
-    def get_active_project(self) -> Optional[Project]:
-        """Returns currently selected Project model."""
-        proj_id = self.project_switcher.currentData()
-        if proj_id:
-            return self.project_service.get_project(proj_id)
-        return None
-
-    def open_article_from_dashboard(self, slug_or_path: str) -> None:
-        """Switches to Writing Studio and selects the requested article by path or slug."""
+    def open_fact_check_from_dashboard(self, path: str) -> None:
         self.switch_tab(2)
-        self.articles_view.refresh_articles()
-        if os.path.exists(slug_or_path):
-            self.articles_view.select_article_by_path(slug_or_path)
-        else:
-            self.articles_view.select_article_by_slug(slug_or_path)
+        if os.path.exists(path):
+            self.fact_check_view.load_report_file(path)
+
+    def send_to_fact_check(self, text: str) -> None:
+        self.switch_tab(2)
+        self.fact_check_view.set_input_text(text)
 
     def on_settings_updated(self) -> None:
-        """Reacts to provider or model changes in settings."""
         self.update_top_model_label()
         self.refresh_dashboard_state()
+        for view_name in ("chat_view", "fact_check_view", "research_view"):
+            view = getattr(self, view_name, None)
+            if view is not None and hasattr(view, "refresh_models"):
+                view.refresh_models()
+
+    def toggle_theme(self) -> None:
+        next_mode = "light" if get_current_theme() == "dark" else "dark"
+        self.set_theme(next_mode)
+
+    def set_theme(self, mode: str) -> None:
+        next_mode = "light" if (mode or "").lower().strip() == "light" else "dark"
+        save_config_value("APP_THEME", next_mode)
+        app = QApplication.instance()
+        if app is not None:
+            apply_theme(app, mode=next_mode)
+        self.btn_theme_toggle.setText("Light" if next_mode == "dark" else "Dark")
+        if hasattr(self, "settings_view") and hasattr(self.settings_view, "theme_combo"):
+            cb = self.settings_view.theme_combo
+            cb.blockSignals(True)
+            idx = cb.findData(next_mode)
+            if idx >= 0:
+                cb.setCurrentIndex(idx)
+            cb.blockSignals(False)
+        self.refresh_theme()
+
+    def refresh_theme(self) -> None:
+        p = get_palette()
+        self.lbl_logo.setStyleSheet(f"""
+            font-family: Georgia, serif;
+            font-size: 15px;
+            font-weight: 700;
+            letter-spacing: 1.4px;
+            color: {p['TEXT_PRIMARY']};
+        """)
+        self.lbl_div.setStyleSheet(f"color: {p['BORDER_DEFAULT']}; font-size: 14px;")
+        self.lbl_top_model.setStyleSheet(
+            f"color: {p['TEXT_MUTED']}; font-size: 11px; font-family: monospace;"
+        )
+        for view_name in (
+            "dashboard_view", "research_view", "fact_check_view", "chat_view", "settings_view"
+        ):
+            view = getattr(self, view_name, None)
+            if view is not None and hasattr(view, "refresh_theme"):
+                view.refresh_theme()
 
     def refresh_dashboard_state(self) -> None:
-        """Syncs environment status and counts with the dashboard view."""
-        has_key = bool(os.getenv("GEMINI_API_KEY"))
-
-        active_p = self.get_active_project()
-        has_proj = active_p is not None
-
-        # Check if Next.js export directory is set
-        has_nextjs = bool(
-            active_p and active_p.nextjs_integration and active_p.nextjs_integration.enabled
+        prov_name = get_active_provider_name()
+        has_key = bool(get_active_api_key(prov_name))
+        self.status_msg.setText(
+            f"Ready ({prov_name.upper()})" if has_key else "Setup needed — add an API key in Settings"
         )
 
-        self.dashboard_view.update_checklist(
-            has_gemini=has_key,
-            has_project=has_proj,
-            has_nextjs=has_nextjs
-        )
+    def _maybe_show_onboarding(self) -> None:
+        if os.getenv("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            return
+        if is_onboarding_needed() and self.isVisible():
+            self.launch_onboarding()
 
-        # Build project lookup dictionary for friendly names
-        projects = self.project_service.list_projects()
-        project_lookup = {p.id: p.name for p in projects}
-
-        # Count articles and drafts
-        art_count = 0
-        if os.path.exists("data/articles"):
-            art_count = len([f for f in os.listdir("data/articles") if f.endswith(".json")])
-
-        draft_count = 0
-        if os.path.exists("data/generation"):
-            draft_count = len([
-                f for f in os.listdir("data/generation")
-                if f.endswith(".json") and not f.endswith("_partial.json")
-            ])
-
-        res_count = 0
-        if os.path.exists("data/research"):
-            res_count = len([f for f in os.listdir("data/research") if f.endswith(".json")])
-
-        self.dashboard_view.update_stats(
-            articles_count=art_count,
-            research_count=res_count,
-            drafts_count=draft_count
-        )
-        self.dashboard_view.load_recent_articles(project_lookup)
+    def launch_onboarding(self) -> None:
+        dlg = OnboardingDialog(self)
+        dlg.theme_selected.connect(self.set_theme)
+        dlg.keys_saved.connect(self.on_settings_updated)
+        dlg.exec()
+        if dlg.launch_tutorial:
+            self.launch_tutorial()
 
     def update_top_model_label(self) -> None:
-        """Updates model text in top navigation bar."""
-        model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-        thinking = os.getenv("GEMINI_THINKING_LEVEL", "medium")
-        self.lbl_top_model.setText(f"{model} ({thinking})")
-        self.lbl_top_model.setToolTip(f"Active Google Gemini model ({model})")
+        prov = get_active_provider_name()
+        model = get_active_model(prov)
+        if prov == "nvidia":
+            self.lbl_top_model.setText(f"nvidia: {model}")
+            self.lbl_top_model.setToolTip(f"Active NVIDIA NIM model ({model})")
+        else:
+            thinking = os.getenv("GEMINI_THINKING_LEVEL", "medium")
+            self.lbl_top_model.setText(f"{model} ({thinking})")
+            self.lbl_top_model.setToolTip(f"Active Google Gemini model ({model})")
 
     def launch_tutorial(self) -> None:
-        """Opens the interactive GUI tutorial walkthrough."""
         dlg = TutorialDialog(self)
         dlg.exec()
 
-    def launch_article_generator(self) -> None:
-        """Opens the AI Article Production Studio dialog."""
-        active_proj = self.get_active_project()
-        dlg = ArticleGeneratorDialog(self, active_project=active_proj)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            article = dlg.get_article()
-            if article:
-                self.switch_tab(2)
-                self.articles_view.refresh_articles()
-                self.articles_view.select_article_by_slug(article.slug)
-
-    def launch_article_generator_with_context(
-        self,
-        topic: str,
-        sources: Optional[list[str]] = None,
-        strategy: Optional[str] = None
-    ) -> None:
-        """Opens the AI Article Production Studio pre-filled with research findings."""
-        active_proj = self.get_active_project()
-        dlg = ArticleGeneratorDialog(
-            self,
-            active_project=active_proj,
-            initial_strategy=strategy,
-            initial_sources=sources,
-        )
-        if hasattr(dlg, "topic_input") and topic:
-            dlg.topic_input.setText(topic)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            article = dlg.get_article()
-            if article:
-                self.switch_tab(2)
-                self.articles_view.refresh_articles()
-                self.articles_view.select_article_by_slug(article.slug)
-
     def closeEvent(self, event) -> None:
-        """Ensures background threads terminate cleanly on window close."""
-        if hasattr(self, "settings_view") and hasattr(self.settings_view, "cleanup_threads"):
-            self.settings_view.cleanup_threads()
-        if hasattr(self, "research_view") and hasattr(self.research_view, "cleanup_threads"):
-            self.research_view.cleanup_threads()
+        for view_name in ("settings_view", "research_view", "fact_check_view", "chat_view"):
+            view = getattr(self, view_name, None)
+            if view is not None and hasattr(view, "cleanup_threads"):
+                view.cleanup_threads()
         super().closeEvent(event)

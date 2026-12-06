@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "blogforge"
+name = "bforge"
 version = "1.0.0"
-description = "A local-first, privacy-focused desktop studio for AI-powered content research, drafting, and publishing."
+description = "A local-first desktop studio for university students: academic research, claim fact-checking, and unflagged AI study chat."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -14,22 +14,17 @@ authors = [
 ]
 keywords = [
     "gemini",
-    "google-gemini",
+    "nvidia-nim",
+    "groq-whisper",
     "pyside6",
     "qt6",
-    "ai-writing",
-    "content-creation",
-    "blog-generator",
-    "article-writer",
-    "seo",
-    "anti-slop",
+    "academic-research",
+    "fact-checking",
+    "citation-manager",
+    "bibtex",
     "desktop-app",
-    "markdown-editor",
-    "nextjs",
     "local-first",
-    "editorial-studio",
-    "gemini-3-flash",
-    "gemini-4"
+    "student-research"
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -52,6 +47,7 @@ dependencies = [
     "requests>=2.32.0,<3.0.0",
     "pygments>=2.19.0,<3.0.0",
     "tenacity>=9.0.0,<10.0.0",
+    "pypdf>=5.0.0,<6.0.0",
 ]
 
 [project.optional-dependencies]
@@ -61,7 +57,7 @@ dev = [
 ]
 
 [project.scripts]
-blogforge = "app.main:main"
+bforge = "app.main:main"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
