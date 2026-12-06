@@ -1,4 +1,4 @@
-name: BlogForge CI
+name: BForge CI
 
 on:
   push:
